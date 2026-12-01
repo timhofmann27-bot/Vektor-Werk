@@ -97,10 +97,10 @@ Damit auch iPhone-, Mac- oder Windows-Nutzer Vektorwerk im Browser verwenden kö
 
 ```bash
 docker build -t vektorwerk vektorwerk/
-docker run -d -p 127.0.0.1:8030:7860 -e VEKTORWERK_PASSWORD=geheim -v ./projekte:/tmp/projekte vektorwerk
+docker run -d -p 127.0.0.1:8030:7860 -e VEKTORWERK_PER_VISITOR=1 -v ./projekte:/tmp/projekte vektorwerk
 ```
 
-Davor gehört ein Reverse-Proxy mit HTTPS (z. B. Caddy). Mit `VEKTORWERK_PASSWORD` fragt der Browser nach einem Passwort (Benutzername egal). Ohne die Variable ist der Server offen – das ist nur lokal sinnvoll. Alle Nutzer teilen sich dieselbe Projektliste.
+Davor gehört ein Reverse-Proxy mit HTTPS (z. B. Caddy). Für einen öffentlichen Server `VEKTORWERK_PER_VISITOR=1` setzen: Jeder Browser bekommt per Cookie einen eigenen Projektordner (max. 500 MB, `VEKTORWERK_VISITOR_QUOTA_MB`), niemand sieht fremde Projekte. Optional schützt `VEKTORWERK_PASSWORD` den ganzen Server mit einem Passwort (Benutzername egal).
 
 ## Android-App
 

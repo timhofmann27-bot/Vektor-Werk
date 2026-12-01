@@ -32,6 +32,12 @@ app = FastAPI(title="Vektorwerk")
 # Optionaler Passwortschutz zum Teilen (z. B. per Tailscale Funnel):
 # VEKTORWERK_PASSWORD gesetzt -> Browser fragt nach Benutzer/Passwort (Benutzername egal).
 _PASSWORD = os.environ.get("VEKTORWERK_PASSWORD", "")
+# VEKTORWERK_PER_VISITOR=1 -> jeder Browser bekommt per Cookie einen eigenen Projektordner
+# (für öffentliche Server, damit niemand fremde Projekte sieht).
+_PER_VISITOR = os.environ.get("VEKTORWERK_PER_VISITOR", "") not in ("", "0", "false")
+_VISITOR_COOKIE = "vw_id"
+_VISITOR_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
+_VISITOR_QUOTA = int(os.environ.get("VEKTORWERK_VISITOR_QUOTA_MB", "500")) * 1024 * 1024
 
 
 @app.middleware("http")
@@ -48,7 +54,20 @@ async def _auth(request: Request, call_next):
         if not ok:
             return Response("Passwort erforderlich.", status_code=401,
                             headers={"WWW-Authenticate": 'Basic realm="Vektorwerk", charset="UTF-8"'})
-    return await call_next(request)
+    if not _PER_VISITOR:
+        return await call_next(request)
+    vid = request.cookies.get(_VISITOR_COOKIE, "")
+    new = not _VISITOR_RE.fullmatch(vid)
+    if new:
+        vid = secrets.token_urlsafe(24)
+    request.state.visitor = vid
+    response = await call_next(request)
+    if new:
+        response.set_cookie(_VISITOR_COOKIE, vid, max_age=400 * 86400, httponly=True,
+                            secure=request.url.scheme == "https" or
+                            request.headers.get("x-forwarded-proto") == "https",
+                            samesite="lax")
+    return response
 _WORK = threading.Lock()
 
 
@@ -184,17 +203,24 @@ def api_zip(items: str = Form(...), formats: str = Form(...)) -> Response:
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
 
 
-def _pfile(pid: str, meta: bool = False) -> Path:
+def _pdir(request: Request) -> Path:
+    vid = getattr(request.state, "visitor", None)
+    return PROJECTS / "besucher" / vid if vid else PROJECTS
+
+
+def _pfile(base: Path, pid: str, meta: bool = False) -> Path:
     if not _ID.fullmatch(pid):
         raise HTTPException(400, "Ungültige Projekt-ID.")
-    return PROJECTS / (f"{pid}.meta.json" if meta else f"{pid}.json")
+    return base / (f"{pid}.meta.json" if meta else f"{pid}.json")
 
 
 @app.get("/api/projects")
-def list_projects() -> list:
-    PROJECTS.mkdir(exist_ok=True)
+def list_projects(request: Request) -> list:
+    base = _pdir(request)
+    if not base.exists():
+        return []
     out = []
-    for m in PROJECTS.glob("*.meta.json"):
+    for m in base.glob("*.meta.json"):
         try:
             out.append(json.loads(m.read_text("utf-8")))
         except Exception:
@@ -203,8 +229,8 @@ def list_projects() -> list:
 
 
 @app.get("/api/projects/{pid}")
-def get_project(pid: str) -> FileResponse:
-    f = _pfile(pid)
+def get_project(pid: str, request: Request) -> FileResponse:
+    f = _pfile(_pdir(request), pid)
     if not f.exists():
         raise HTTPException(404, "Projekt nicht gefunden.")
     return FileResponse(f, media_type="application/json")
@@ -212,29 +238,35 @@ def get_project(pid: str) -> FileResponse:
 
 @app.put("/api/projects/{pid}")
 async def save_project(pid: str, request: Request) -> dict:
-    f = _pfile(pid)
+    base = _pdir(request)
+    f = _pfile(base, pid)
     body = await request.body()
     if len(body) > MAX_PROJECT:
         raise HTTPException(413, "Projekt zu groß.")
+    if _PER_VISITOR and base.exists():
+        used = sum(x.stat().st_size for x in base.glob("*.json") if x != f)
+        if used + len(body) > _VISITOR_QUOTA:
+            raise HTTPException(507, "Speicherplatz für Projekte voll – alte Projekte löschen.")
     try:
         doc = json.loads(body)
         assert isinstance(doc, dict) and isinstance(doc.get("files"), list)
     except Exception as e:
         raise HTTPException(400, "Ungültige Projektdaten.") from e
-    PROJECTS.mkdir(exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True)
     meta = {"id": pid, "name": str(doc.get("name") or pid)[:120], "updated": time.time(),
             "files": len(doc["files"]), "autosave": pid == "autosave",
             "thumb": next((x.get("thumb") for x in doc["files"] if isinstance(x, dict) and x.get("thumb")), None)}
     tmp = f.with_suffix(".tmp")
     tmp.write_bytes(body)
     tmp.replace(f)
-    _pfile(pid, True).write_text(json.dumps(meta), "utf-8")
+    _pfile(base, pid, True).write_text(json.dumps(meta), "utf-8")
     return meta
 
 
 @app.delete("/api/projects/{pid}")
-def delete_project(pid: str) -> dict:
-    for f in (_pfile(pid), _pfile(pid, True)):
+def delete_project(pid: str, request: Request) -> dict:
+    base = _pdir(request)
+    for f in (_pfile(base, pid), _pfile(base, pid, True)):
         f.unlink(missing_ok=True)
     return {"ok": True}
 
