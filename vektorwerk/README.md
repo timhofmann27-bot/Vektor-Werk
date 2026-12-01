@@ -91,6 +91,17 @@ Grenzen:
 - **Siebdruck-Filme:** mehrseitiges PDF. Seite 1 ist eine farbige Übersicht mit Druckreihenfolge, danach folgt pro Farbe ein schwarzer Film mit Passkreuzen, Eckmarken und Beschriftung (Farbe/Pantone, Größe, Datum).
 - **ZIP:** alle Motive in den gewählten Formaten, ein Ordner pro Motiv
 
+## Auf einem Server betreiben
+
+Damit auch iPhone-, Mac- oder Windows-Nutzer Vektorwerk im Browser verwenden können, lässt es sich als Docker-Container betreiben:
+
+```bash
+docker build -t vektorwerk vektorwerk/
+docker run -d -p 127.0.0.1:8030:7860 -e VEKTORWERK_PASSWORD=geheim -v ./projekte:/tmp/projekte vektorwerk
+```
+
+Davor gehört ein Reverse-Proxy mit HTTPS (z. B. Caddy). Mit `VEKTORWERK_PASSWORD` fragt der Browser nach einem Passwort (Benutzername egal). Ohne die Variable ist der Server offen – das ist nur lokal sinnvoll. Alle Nutzer teilen sich dieselbe Projektliste.
+
 ## Android-App
 
 Die Android-App liegt in `../android` und läuft komplett offline. Sie nutzt dieselbe Oberfläche (`app/static/index.html`) in einer WebView. Die Engine ist nach Kotlin portiert (OpenCV für Android plus ein eigener Bézier-Tracer statt vtracer).

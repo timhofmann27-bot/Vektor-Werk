@@ -6,6 +6,8 @@ Start:  uv run uvicorn app.main:app --port 8765
 from __future__ import annotations
 
 import base64
+import os
+import secrets
 import json
 import re
 import threading
@@ -20,12 +22,33 @@ from .engine import PRESETS, Options, vectorize
 from .export import SUFFIX, build_zip, convert, safe_name
 
 STATIC = Path(__file__).parent / "static"
-PROJECTS = Path(__file__).resolve().parent.parent / "projekte"
+PROJECTS = Path(os.environ.get("VEKTORWERK_PROJECTS") or Path(__file__).resolve().parent.parent / "projekte")
 MAX_PROJECT = 300 * 1024 * 1024
 MAX_UPLOAD = 40 * 1024 * 1024
 MAX_SVG = 60 * 1024 * 1024
 
 app = FastAPI(title="Vektorwerk")
+
+# Optionaler Passwortschutz zum Teilen (z. B. per Tailscale Funnel):
+# VEKTORWERK_PASSWORD gesetzt -> Browser fragt nach Benutzer/Passwort (Benutzername egal).
+_PASSWORD = os.environ.get("VEKTORWERK_PASSWORD", "")
+
+
+@app.middleware("http")
+async def _auth(request: Request, call_next):
+    if _PASSWORD:
+        ok = False
+        h = request.headers.get("authorization", "")
+        if h.lower().startswith("basic "):
+            try:
+                pw = base64.b64decode(h[6:]).decode("utf-8", "replace").partition(":")[2]
+                ok = secrets.compare_digest(pw.encode(), _PASSWORD.encode())
+            except Exception:
+                ok = False
+        if not ok:
+            return Response("Passwort erforderlich.", status_code=401,
+                            headers={"WWW-Authenticate": 'Basic realm="Vektorwerk", charset="UTF-8"'})
+    return await call_next(request)
 _WORK = threading.Lock()
 
 

@@ -1,0 +1,4 @@
+projekte
+.venv
+__pycache__
+*.pyc
