@@ -6,12 +6,14 @@ Start:  uv run uvicorn app.main:app --port 8765
 from __future__ import annotations
 
 import base64
+import io
 import os
 import secrets
 import json
 import re
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -249,11 +251,8 @@ def get_project(pid: str, request: Request) -> FileResponse:
     return FileResponse(f, media_type="application/json")
 
 
-@app.put("/api/projects/{pid}")
-async def save_project(pid: str, request: Request) -> dict:
-    base = _pdir(request)
+def _store_project(base: Path, pid: str, body: bytes) -> dict:
     f = _pfile(base, pid)
-    body = await request.body()
     if len(body) > MAX_PROJECT:
         raise HTTPException(413, "Projekt zu groß.")
     if _PER_VISITOR and base.exists():
@@ -274,6 +273,74 @@ async def save_project(pid: str, request: Request) -> dict:
     tmp.replace(f)
     _pfile(base, pid, True).write_text(json.dumps(meta), "utf-8")
     return meta
+
+
+@app.put("/api/projects/{pid}")
+async def save_project(pid: str, request: Request) -> dict:
+    return _store_project(_pdir(request), pid, await request.body())
+
+
+# Sicherung: alle Projekte als ZIP (je Projekt eine .vektorwerk-Datei = das Projekt-JSON)
+@app.get("/api/projects-backup")
+def backup_projects(request: Request) -> Response:
+    base = _pdir(request)
+    buf = io.BytesIO()
+    used: set[str] = set()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(base.glob("*.json")) if base.exists() else []:
+            if f.name.endswith(".meta.json") or f.stem == "autosave":
+                continue
+            try:
+                name = str(json.loads(_pfile(base, f.stem, True).read_text("utf-8")).get("name") or f.stem)
+            except Exception:
+                name = f.stem
+            n, k = safe_name(name), 2
+            while n in used:
+                n, k = f"{safe_name(name)}_{k}", k + 1
+            used.add(n)
+            z.write(f, f"{n}.vektorwerk")
+    stamp = time.strftime("%Y-%m-%d")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="Vektorwerk-Sicherung-{stamp}.zip"'})
+
+
+def _new_id(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50] or "projekt"
+    return f"{slug}-{secrets.token_hex(3)}"
+
+
+@app.post("/api/projects-restore")
+async def restore_projects(request: Request, file: UploadFile = File(...)) -> dict:
+    data = await file.read(MAX_PROJECT * 2 + 1)
+    if len(data) > MAX_PROJECT * 2:
+        raise HTTPException(413, "Sicherung zu groß.")
+    docs: list[bytes] = []
+    if data[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for info in z.infolist()[:500]:
+                    if info.is_dir() or info.filename.endswith(".meta.json") or info.file_size > MAX_PROJECT:
+                        continue
+                    if info.filename.lower().endswith((".vektorwerk", ".json")):
+                        docs.append(z.read(info))
+        except zipfile.BadZipFile as e:
+            raise HTTPException(400, "Die ZIP-Datei ist beschädigt.") from e
+    else:
+        docs.append(data)
+    base = _pdir(request)
+    names = []
+    for body in docs:
+        try:
+            name = str(json.loads(body).get("name") or "Projekt")
+        except Exception:
+            continue
+        try:
+            names.append(_store_project(base, _new_id(name), body)["name"])
+        except HTTPException:
+            continue
+    if not names:
+        raise HTTPException(400, "Keine Vektorwerk-Projekte in der Datei gefunden.")
+    return {"restored": len(names), "names": names}
 
 
 @app.delete("/api/projects/{pid}")

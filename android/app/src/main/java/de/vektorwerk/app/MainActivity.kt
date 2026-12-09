@@ -92,7 +92,9 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
-                pickImages.launch("image/*")
+                // Bilder: Galerie-Auswahl; Projekt-Sicherungen (.vektorwerk/.zip): beliebige Dateien
+                val types = params.acceptTypes.filter { it.isNotBlank() }
+                pickImages.launch(if (types.isEmpty() || types.all { it.startsWith("image/") }) "image/*" else "*/*")
                 return true
             }
         }

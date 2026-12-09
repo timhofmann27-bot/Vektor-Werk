@@ -319,6 +319,8 @@ dialog header h3{margin:0;font-size:16px}
 .pitem .m{flex:1;min-width:0}
 .pitem .m small{display:block;color:var(--muted);font-size:12px}
 .pempty{padding:24px;text-align:center;color:var(--muted)}
+.bkhint{margin:0 18px;font-size:12px}.bkhint:empty{display:none}
+.pitem .ic.bk{opacity:.75}
 kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--soft)}
 
 /* ---------- Navigation: Tabs in den Seitenleisten, Bottom-Navigation auf dem Handy */
@@ -788,7 +790,11 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
 <dialog id="openDlg">
   <header><h3>Projekt öffnen</h3></header>
   <div class="plist" id="plist"></div>
-  <div style="padding:0 18px 16px;text-align:right"><button class="btn sm" id="dlgClose">Schließen</button></div>
+  <p class="hint bkhint" id="bkHint"></p>
+  <div class="pbtns"><button class="btn sm" id="restoreBtn" title="Projekte aus einer .vektorwerk- oder .zip-Datei wiederherstellen">Sicherung öffnen …</button>
+    <button class="btn sm" id="backupAll" title="Alle Projekte in einer ZIP-Datei sichern">Alle sichern</button><span style="flex:1"></span>
+    <button class="btn sm" id="dlgClose">Schließen</button></div>
+  <input type="file" id="restoreIn" accept=".vektorwerk,.json,.zip,application/json,application/zip" hidden>
 </dialog>
 
 <script>
@@ -1910,20 +1916,47 @@ async function loadProject(id) {
   for (const f of state.files.filter(f => !f.result)) enqueue(() => process(f, settings(), 'auto'));
 }
 
-$('#openBtn').onclick = async () => {
+const ICON_SAVE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>';
+// Sicherung: einzelnes Projekt als .vektorwerk-Datei (das Projekt-JSON), alle als ZIP, wiederherstellen aus beidem
+async function backupProject(p) {
+  const r = await fetch(`/api/projects/${p.id}`); if (!r.ok) return toast('Projekt nicht gefunden');
+  save(new Blob([await r.arrayBuffer()], { type: 'application/octet-stream' }), `${slug(p.name || 'projekt')}.vektorwerk`);
+}
+$('#backupAll').onclick = () => busyBtn($('#backupAll'), async () => {
+  const r = await fetch('/api/projects-backup'); if (!r.ok) throw new Error((await r.json()).detail);
+  const name = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'Vektorwerk-Sicherung.zip';
+  save(await r.blob(), name);
+});
+$('#restoreBtn').onclick = () => $('#restoreIn').click();
+$('#restoreIn').onchange = async () => {
+  const file = $('#restoreIn').files[0]; $('#restoreIn').value = ''; if (!file) return;
+  const fd = new FormData(); fd.append('file', file);
+  try {
+    const r = await fetch('/api/projects-restore', { method: 'POST', body: fd }), j = await r.json();
+    if (!r.ok) throw new Error(j.detail);
+    toast(j.restored === 1 ? `Wiederhergestellt: ${j.names[0]}` : `${j.restored} Projekte wiederhergestellt`);
+    await showProjects();
+  } catch (e) { alert('Wiederherstellen fehlgeschlagen: ' + e.message); }
+};
+$('#openBtn').onclick = () => showProjects();
+async function showProjects() {
   const list = await (await fetch('/api/projects')).json(), box = $('#plist');
+  $('#bkHint').textContent = android() ? 'Projekte liegen nur in der App und werden beim Deinstallieren gelöscht – vorher „Alle sichern“.' : '';
+  $('#backupAll').disabled = !list.some(p => !p.autosave);
   box.innerHTML = list.length ? '' : '<div class="pempty">Noch keine gespeicherten Projekte.</div>';
   for (const p of list) {
     const d = document.createElement('div'); d.className = 'pitem';
     d.innerHTML = `${p.thumb ? `<img src="${p.thumb}" alt="">` : '<div class="ph"></div>'}
       <div class="m"><b>${esc(p.autosave ? 'Letzte Sitzung (automatisch gesichert)' : p.name)}</b>
       <small>${p.autosave ? esc(p.name) + ' · ' : ''}${p.files} Motiv${p.files === 1 ? '' : 'e'} · ${new Date(p.updated * 1000).toLocaleString('de', { dateStyle: 'medium', timeStyle: 'short' })}</small></div>
-      ${p.autosave ? '' : '<button class="ic" title="Projekt löschen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>'}`;
+      ${p.autosave ? '' : `<button class="ic bk" title="Projekt als Datei sichern">${ICON_SAVE}</button><button class="ic del" title="Projekt löschen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}`;
     d.onclick = async () => {
       if (state.dirty && state.files.length && !confirm('Aktuelle Änderungen sind nicht gespeichert. Trotzdem öffnen?')) return;
       $('#openDlg').close(); await loadProject(p.id);
     };
-    const del = d.querySelector('button');
+    const bk = d.querySelector('.bk');
+    if (bk) bk.onclick = ev => { ev.stopPropagation(); backupProject(p); };
+    const del = d.querySelector('.del');
     if (del) del.onclick = async ev => {
       ev.stopPropagation();
       if (!confirm(`Projekt „${p.name}“ endgültig löschen? Das lässt sich nicht rückgängig machen.`)) return;
@@ -1933,8 +1966,8 @@ $('#openBtn').onclick = async () => {
     };
     box.append(d);
   }
-  $('#openDlg').showModal();
-};
+  if (!$('#openDlg').open) $('#openDlg').showModal();
+}
 $('#dlgClose').onclick = () => $('#openDlg').close();
 
 $('#newBtn').onclick = () => {

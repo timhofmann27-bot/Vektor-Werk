@@ -3,7 +3,15 @@ package de.vektorwerk.app
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /**
  * Gleiche Endpunkte wie der PC-Server (vektorwerk/app/main.py), nur ohne HTTP:
@@ -42,6 +50,8 @@ class Api(filesDir: File) {
             path == "/api/export" && r.method == "POST" -> export(r)
             path == "/api/zip" && r.method == "POST" -> zip(r)
             path == "/api/projects" && r.method == "GET" -> listProjects()
+            path == "/api/projects-backup" && r.method == "GET" -> backup()
+            path == "/api/projects-restore" && r.method == "POST" -> restore(r)
             path.startsWith("/api/projects/") -> {
                 val id = path.removePrefix("/api/projects/")
                 if (!idRe.matches(id)) throw HttpError(400, "Ungültige Projekt-ID.")
@@ -168,6 +178,57 @@ class Api(filesDir: File) {
         if (!tmp.renameTo(File(projects, "$id.json"))) { File(projects, "$id.json").writeText(body); tmp.delete() }
         File(projects, "$id.meta.json").writeText(meta.toString())
         return json(meta)
+    }
+
+    // ------------------------------------------------------------ Sicherung (wie main.py)
+
+    private fun backup(): Response {
+        projects.mkdirs()
+        val buf = ByteArrayOutputStream(); val used = HashSet<String>()
+        ZipOutputStream(buf).use { z ->
+            for (f in projects.listFiles { x -> x.name.endsWith(".json") && !x.name.endsWith(".meta.json") }.orEmpty().sortedBy { it.name }) {
+                val id = f.name.removeSuffix(".json")
+                if (id == "autosave") continue
+                val name = try { JSONObject(File(projects, "$id.meta.json").readText()).optString("name", id) } catch (_: Exception) { id }
+                val base = Exporter.safeName(name); var n = base; var k = 2
+                while (n in used) n = "${base}_${k++}"
+                used.add(n)
+                z.putNextEntry(ZipEntry("$n.vektorwerk")); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
+            }
+        }
+        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+        return Response(200, "application/zip", bytes = buf.toByteArray(),
+            headers = mapOf("Content-Disposition" to "attachment; filename=\"Vektorwerk-Sicherung-$stamp.zip\""))
+    }
+
+    private fun newId(name: String): String {
+        val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(50).ifEmpty { "projekt" }
+        return "$slug-" + java.util.UUID.randomUUID().toString().take(6)
+    }
+
+    private fun restore(r: Request): Response {
+        val data = r.files["file"] ?: throw HttpError(400, "Keine Datei übergeben.")
+        val docs = ArrayList<String>()
+        if (data.size > 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte()) {
+            try {
+                ZipInputStream(ByteArrayInputStream(data)).use { z ->
+                    var e = z.nextEntry; var n = 0
+                    while (e != null && n++ < 500) {
+                        val nm = e.name.lowercase()
+                        if (!e.isDirectory && !nm.endsWith(".meta.json") && (nm.endsWith(".vektorwerk") || nm.endsWith(".json")))
+                            docs.add(z.readBytes().toString(Charsets.UTF_8))
+                        e = z.nextEntry
+                    }
+                }
+            } catch (_: Exception) { throw HttpError(400, "Die ZIP-Datei ist beschädigt.") }
+        } else docs.add(data.toString(Charsets.UTF_8))
+        val names = JSONArray()
+        for (body in docs) {
+            val name = try { JSONObject(body).optString("name", "Projekt").ifEmpty { "Projekt" } } catch (_: Exception) { continue }
+            try { names.put(saveProject(newId(name), body).let { JSONObject(it.text ?: "{}").optString("name", name) }) } catch (_: HttpError) { }
+        }
+        if (names.length() == 0) throw HttpError(400, "Keine Vektorwerk-Projekte in der Datei gefunden.")
+        return json(JSONObject().put("restored", names.length()).put("names", names))
     }
 
     companion object {
