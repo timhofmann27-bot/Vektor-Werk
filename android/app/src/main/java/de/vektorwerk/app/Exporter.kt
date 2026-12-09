@@ -43,10 +43,15 @@ object Exporter {
     /** Pfadsegmente absolut: 'M' x y, 'L' x y, 'C' x1 y1 x2 y2 x y, 'Z'. */
     class Seg(val op: Char, val v: DoubleArray)
     class Group(val color: Int, val hex: String, val pantone: String?, val role: String, val paths: List<List<Seg>>,
-                val strokeW: Double = 0.0)  // > 0: Linie statt Fläche (Schnittlinie „CutContour“)
-    class Doc(val vbX: Double, val vbY: Double, val vbW: Double, val vbH: Double, val groups: List<Group>) {
-        /** Ohne Schnittlinie – für PNG und Siebdruck-Filme (die Linie wird nicht gedruckt). */
-        fun printable() = Doc(vbX, vbY, vbW, vbH, groups.filter { it.role != "cut" })
+                val strokeW: Double = 0.0,  // > 0: Linie statt Fläche (Schnittlinie „CutContour“)
+                val spot: String? = null)   // Name der Sonderfarbe (Schnittlinie/Weißdruck), aus data-spot
+    class Doc(val vbX: Double, val vbY: Double, val vbW: Double, val vbH: Double, val groups: List<Group>,
+              val trim: DoubleArray? = null) {  // Endformat (x y w h in viewBox-Einheiten), aus data-trim
+        /** Ohne Schnittlinie – für Siebdruck-Filme (die Linie wird nicht gedruckt). */
+        fun printable() = Doc(vbX, vbY, vbW, vbH, groups.filter { it.role != "cut" }, trim)
+        /** Ohne Schnittlinie und Weißdruck – fürs PNG. */
+        fun pixels() = Doc(vbX, vbY, vbW, vbH, groups.filter { it.role != "cut" && it.role != "white" }, trim)
+        val hasSpot get() = trim != null || groups.any { it.role == "cut" || it.role == "white" }
     }
 
     fun parse(svg: String): Doc {
@@ -54,9 +59,10 @@ object Exporter {
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         p.setInput(svg.reader())
         var vb = doubleArrayOf(0.0, 0.0, 100.0, 100.0)
+        var trim: DoubleArray? = null
         val groups = ArrayList<Group>()
         var cur: MutableList<List<Seg>>? = null
-        var hex = "#000000"; var pms: String? = null; var role = "color"; var sw = 0.0
+        var hex = "#000000"; var pms: String? = null; var role = "color"; var sw = 0.0; var spot: String? = null
         while (true) {
             val ev = p.next()
             if (ev == XmlPullParser.END_DOCUMENT) break
@@ -65,11 +71,16 @@ object Exporter {
                     "svg" -> if (groups.isEmpty() && cur == null) p.getAttributeValue(null, "viewBox")?.let { s ->
                         val v = s.trim().split(Regex("[\\s,]+")).mapNotNull { it.toDoubleOrNull() }
                         if (v.size == 4) vb = v.toDoubleArray()
+                        p.getAttributeValue(null, "data-trim")?.let { t ->
+                            val tv = t.trim().split(Regex("[\\s,]+")).mapNotNull { it.toDoubleOrNull() }
+                            if (tv.size == 4) trim = tv.toDoubleArray()
+                        }
                     }
                     "g" -> p.getAttributeValue(null, "data-color")?.let { c ->
                         hex = (p.getAttributeValue(null, "fill") ?: c).uppercase()
                         pms = p.getAttributeValue(null, "data-pantone")
                         role = p.getAttributeValue(null, "data-role") ?: "color"
+                        spot = p.getAttributeValue(null, "data-spot")
                         sw = 0.0
                         if (role == "cut") {
                             hex = c.uppercase()
@@ -82,10 +93,10 @@ object Exporter {
                 }
             } else if (ev == XmlPullParser.END_TAG && p.name == "g" && cur != null) {
                 val c = try { Color.parseColor(hex) } catch (_: Exception) { Color.BLACK }
-                groups.add(Group(c, hex, pms, role, cur!!, sw)); cur = null
+                groups.add(Group(c, hex, pms, role, cur!!, sw, spot)); cur = null
             }
         }
-        return Doc(vb[0], vb[1], vb[2], vb[3], groups)
+        return Doc(vb[0], vb[1], vb[2], vb[3], groups, trim)
     }
 
     private val TOK = Regex("[MmLlHhVvCcZz]|-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
@@ -148,9 +159,9 @@ object Exporter {
 
     fun convert(svg: String, fmt: String, widthCm: Double, name: String): ByteArray = when (fmt) {
         "svg" -> svg.toByteArray()
-        "pdf" -> pdf(parse(svg), widthCm)
+        "pdf" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.write(d, widthCm, name) else pdf(d, widthCm) }
         "eps" -> eps(parse(svg), widthCm)
-        "png" -> png(parse(svg).printable(), widthCm)
+        "png" -> png(parse(svg).pixels(), widthCm)
         "films" -> films(parse(svg).printable(), name, widthCm)
         else -> throw IllegalArgumentException("Unbekanntes Format.")
     }
@@ -209,6 +220,7 @@ object Exporter {
         var n = 0
         return groups.map { g ->
             if (g.role == "underbase") "Unterleger Weiß" to g.hex
+            else if (g.role == "white") "Weißdruck (${g.spot ?: "White"})" to g.hex
             else if (g.role == "bg") "Hintergrund" to g.hex
             else if (g.role == "border") "Rand" to g.hex
             else { n++; "Farbe $n" to (if (!g.pantone.isNullOrEmpty()) "${g.pantone} (${g.hex})" else g.hex) }

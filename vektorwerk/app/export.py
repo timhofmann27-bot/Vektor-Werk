@@ -12,6 +12,8 @@ from xml.sax.saxutils import escape
 import cairosvg
 from pypdf import PdfReader, PdfWriter
 
+from . import pdfvec
+
 SVG_NS = "http://www.w3.org/2000/svg"
 
 MARGIN = 25.0  # mm Rand um das Motiv
@@ -28,13 +30,23 @@ def _parse(svg: str):
     return vb, groups
 
 
-# Schnittlinie (Sticker/Aufnäher/Button) ist eine Ebene mit data-role="cut": im PDF/EPS/SVG bleibt sie
-# als Volltonfarbe „CutContour“ erhalten, im PNG und in den Filmen wird sie nicht mitgedruckt.
-_CUT = re.compile(r'<g\b[^>]*data-role="cut"[^>]*>.*?</g>', re.S)
+# Schnittlinie (Sticker/Aufnäher/Button) ist eine Ebene mit data-role="cut", Weißdruck eine mit data-role="white":
+# im PDF werden beide echte Sonderfarben (Separation, Name aus data-spot), im PNG fehlen sie,
+# in den Filmen fehlt die Schnittlinie, Weiß bekommt einen eigenen Film.
+_CUT = re.compile(r'<g\b[^>]*data-role="(?:cut|white)"[^>]*>.*?</g>', re.S)
 
 
 def strip_cut(svg: str) -> str:
     return _CUT.sub("", svg)
+
+
+def to_pdf(svg: str, name: str = "motiv") -> bytes:
+    if pdfvec.has_spot(svg):
+        try:
+            return pdfvec.svg_to_pdf(svg, name)
+        except (pdfvec.Unsupported, ET.ParseError, ValueError):
+            pass
+    return cairosvg.svg2pdf(bytestring=svg.encode("utf-8"))
 
 
 def _paths(g) -> str:
@@ -78,6 +90,8 @@ def _labels(groups) -> list[tuple[str, str]]:
         role = g.get("data-role")
         if role == "underbase":
             out.append(("Unterleger Weiß", hexc))
+        elif role == "white":
+            out.append((f"Weißdruck ({g.get('data-spot') or 'White'})", hexc))
         elif role in ("bg", "border"):
             out.append(((g.get("{http://www.inkscape.org/namespaces/inkscape}label") or "Hintergrund").split(" #")[0], hexc))
         else:
@@ -132,7 +146,7 @@ def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv") -> tuple[b
     if fmt == "svg":
         return raw, "image/svg+xml"
     if fmt == "pdf":
-        return cairosvg.svg2pdf(bytestring=raw), "application/pdf"
+        return to_pdf(svg, name), "application/pdf"
     if fmt == "eps":
         return cairosvg.svg2eps(bytestring=raw), "application/postscript"
     if fmt == "png":  # 300 dpi in Druckbreite, transparent
@@ -167,5 +181,5 @@ def build_zip(items: list[dict], formats: list[str]) -> bytes:
             cut = it.get("cut_svg")
             if isinstance(cut, str) and cut.strip():  # nur Schnittlinie, für Schneideplotter
                 z.writestr(f"{folder}/{base}_Schnittlinie.svg", cut.encode("utf-8"))
-                z.writestr(f"{folder}/{base}_Schnittlinie.pdf", convert(cut, "pdf", float(it.get("width_cm", 28)))[0])
+                z.writestr(f"{folder}/{base}_Schnittlinie.pdf", convert(cut, "pdf", float(it.get("width_cm", 28)), base)[0])
     return buf.getvalue()
