@@ -320,6 +320,9 @@ dialog header h3{margin:0;font-size:16px}
 .pitem .m small{display:block;color:var(--muted);font-size:12px}
 .pempty{padding:24px;text-align:center;color:var(--muted)}
 .bkhint{margin:0 18px;font-size:12px}.bkhint:empty{display:none}
+.updbar{display:flex;align-items:center;gap:10px;padding:8px 16px;background:var(--soft);border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap}
+.updbar.hidden{display:none}.updbar span{flex:1;min-width:160px}.updbar a.btn{text-decoration:none}
+body:not(.upd) .updonly{display:none}
 .pitem .ic.bk{opacity:.75}
 kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--soft)}
 
@@ -411,6 +414,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
     </div>
   </div>
 </header>
+<div id="updBar" class="updbar hidden" role="status"><span id="updText"></span><a id="updGet" class="btn sm primary" target="_blank" rel="noopener">Herunterladen</a><a id="updNews" class="linkbtn" target="_blank" rel="noopener">Was ist neu?</a><button class="ic" id="updClose" title="Ausblenden">✕</button></div>
 
 <main>
   <aside class="left">
@@ -772,6 +776,9 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
       <p>Mit dem Pfeil oben links (↶). Am PC auch mit <kbd>Strg</kbd>+<kbd>Z</kbd>. Bis zu 50 Schritte pro Motiv.</p></details>
     <details><summary>Wie speichere ich meine Arbeit?</summary>
       <p>„Speichern“ (am Handy hinter ⋮) legt ein Projekt an, das du mit „Öffnen“ wieder lädst. Zusätzlich wird automatisch gesichert – beim nächsten Start kannst du die letzte Sitzung wiederherstellen.</p></details>
+    <h4 id="h-version">Version &amp; Updates</h4>
+    <p><span id="verInfo">Vektorwerk</span><span class="updonly"> · <button class="linkbtn" id="updNow">Jetzt nach Updates suchen</button></span></p>
+    <label class="check updonly"><input type="checkbox" id="updAuto"><span>Automatisch nach Updates suchen<small>Einmal am Tag wird kurz bei GitHub nachgesehen, ob es eine neue Version gibt. Sonst braucht die App kein Internet.</small></span></label>
     <p style="margin-top:16px"><button class="btn sm" id="stepsShow">„Erste Schritte“-Liste wieder einblenden</button></p>
   </div>
 </dialog>
@@ -1939,6 +1946,42 @@ $('#restoreIn').onchange = async () => {
   } catch (e) { alert('Wiederherstellen fehlgeschlagen: ' + e.message); }
 };
 $('#openBtn').onclick = () => showProjects();
+
+// ================================================================ Version, Update-Prüfung, Herzschlag (PC-Paket)
+let appInfo = { version: '', platform: 'server' };
+const GH_REPO = 'timhofmann27-bot/Vektor-Werk';
+const verNum = v => String(v || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+const newerThan = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function initInfo() {
+  try { appInfo = { ...appInfo, ...(await (await fetch('/api/info')).json()) }; } catch (e) { return; }
+  $('#verInfo').textContent = `Vektorwerk ${appInfo.version}`;
+  const app = ['android', 'desktop'].includes(appInfo.platform);
+  document.body.classList.toggle('upd', app);
+  $('#updAuto').checked = store.get('updAuto') !== '0';
+  if (appInfo.platform === 'desktop') { const ping = () => fetch('/api/ping', { method: 'POST' }).catch(() => {}); ping(); setInterval(ping, 20000); }
+  if (app && $('#updAuto').checked && Date.now() - (+store.get('updChecked') || 0) > 864e5) checkUpdate(false);
+}
+async function checkUpdate(manual) {
+  store.set('updChecked', String(Date.now()));
+  let rel;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error(r.status); rel = await r.json();
+  } catch (e) { if (manual) toast('Keine Verbindung zu GitHub – später noch einmal versuchen'); return; }
+  const tag = String(rel.tag_name || '').replace(/^v/i, '');
+  if (!newerThan(tag, appInfo.version)) { if (manual) toast(`Vektorwerk ${appInfo.version} ist aktuell`); return; }
+  if (!manual && store.get('updSkip') === tag) return;
+  const want = appInfo.platform === 'android' ? /\.apk$/i : /windows/i.test(navigator.userAgent) ? /windows.*\.zip$/i : /\.appimage$/i;
+  const asset = (rel.assets || []).find(a => want.test(a.name));
+  $('#updText').textContent = `Neue Version ${tag} ist da (du hast ${appInfo.version}).`;
+  $('#updGet').href = asset ? asset.browser_download_url : rel.html_url;
+  $('#updNews').href = rel.html_url;
+  $('#updBar').classList.remove('hidden'); $('#updClose').onclick = () => { store.set('updSkip', tag); $('#updBar').classList.add('hidden'); };
+  if (manual && $('#helpDlg').open) $('#helpDlg').close();
+}
+$('#updNow').onclick = () => checkUpdate(true);
+$('#updAuto').onchange = () => store.set('updAuto', $('#updAuto').checked ? '1' : '0');
+initInfo();
 async function showProjects() {
   const list = await (await fetch('/api/projects')).json(), box = $('#plist');
   $('#bkHint').textContent = android() ? 'Projekte liegen nur in der App und werden beim Deinstallieren gelöscht – vorher „Alle sichern“.' : '';

@@ -17,7 +17,7 @@ import java.util.zip.ZipOutputStream
  * Gleiche Endpunkte wie der PC-Server (vektorwerk/app/main.py), nur ohne HTTP:
  * die Weboberfläche ruft sie über die JavaScript-Brücke auf (siehe android-bridge.js).
  */
-class Api(filesDir: File) {
+class Api(filesDir: File, private val version: String = "") {
 
     class Request(val method: String, val path: String, val fields: Map<String, String>,
                   val files: Map<String, ByteArray>, val body: String?)
@@ -46,6 +46,8 @@ class Api(filesDir: File) {
         val path = r.path.substringBefore('?')
         return when {
             path == "/api/presets" && r.method == "GET" -> json(Engine.presetsJson())
+            path == "/api/info" && r.method == "GET" -> json(JSONObject().put("version", version).put("platform", "android"))
+            path == "/api/ping" -> json(JSONObject().put("ok", true))
             path == "/api/vectorize" && r.method == "POST" -> vectorize(r)
             path == "/api/export" && r.method == "POST" -> export(r)
             path == "/api/zip" && r.method == "POST" -> zip(r)

@@ -20,6 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from .engine import PRESETS, Options, vectorize
 from .export import PROOF_SUFFIX, SUFFIX, build_zip, convert, proof_pdf, safe_name
 
@@ -76,6 +77,23 @@ _WORK = threading.Lock()
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
+
+
+# Plattform: "server" (Browser/Server), "desktop" (PC-Paket, setzt desktop.py)
+_PLATFORM = os.environ.get("VEKTORWERK_PLATFORM", "server")
+LAST_PING = {"t": time.time(), "n": 0}  # Herzschlag der offenen Seite (nur PC-Paket: beendet sich ohne)
+
+
+@app.get("/api/info")
+def info() -> dict:
+    return {"version": __version__, "platform": _PLATFORM}
+
+
+@app.post("/api/ping")
+def ping() -> dict:
+    LAST_PING["t"] = time.time()
+    LAST_PING["n"] += 1
+    return {"ok": True}
 
 
 @app.get("/api/presets")
