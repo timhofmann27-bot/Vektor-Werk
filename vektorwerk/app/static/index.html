@@ -130,10 +130,12 @@ input[type=range]{accent-color:var(--accent);width:100%}
 .profrow{display:flex;gap:6px;align-items:center}.profrow select{flex:1;min-width:0}
 .spotnames{display:flex;gap:6px;margin-top:6px}.spotnames label{flex:1;font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:3px}.spotnames input{width:100%;min-width:0}
 .hint.warnhint{color:var(--warn)}
+.cmykw{font-size:11.5px;color:var(--warn);margin-top:4px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.cmykw .pd{width:11px;height:11px;border-radius:3px;border:1px solid var(--line);display:inline-block}
 .pinfo b{color:var(--text,inherit)}
-#mCutL,#mDimL{display:none;align-items:center;gap:5px;cursor:pointer}
-#mCutL input,#mDimL input{width:auto;margin:0}
-body:not([data-product=textil]) #mCutL,body:not([data-product=textil]) #mDimL{display:flex}
+#mCutL,#mDimL,#mProofL{display:none;align-items:center;gap:5px;cursor:pointer}
+#mCutL input,#mDimL input,#mProofL input{width:auto;margin:0}
+body:not([data-product=textil]) #mCutL,body:not([data-product=textil]) #mDimL,body:not([data-product=textil]) #mProofL{display:flex}
 body:not([data-product=textil]) #mSide, body:not([data-product=textil]) #mSize, body:not([data-product=textil]) #mOffL,
 body:not([data-product=textil]) #shirts, body:not([data-product=textil]) #ubSec, body:not([data-product=textil]) #widthField{display:none}
 /* Sticker/Aufnäher: Form, Größe, Format */
@@ -306,6 +308,10 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);c
 dialog::backdrop{background:rgba(0,0,0,.35)}
 dialog header{border:0;padding:16px 18px 6px;background:none}
 dialog header h3{margin:0;font-size:16px}
+.pform{padding:8px 18px 0;display:flex;flex-direction:column;gap:9px}
+.pform label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.pform input,.pform textarea{width:100%;font:inherit;font-size:14px;color:var(--ink)}
+.pbtns{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px 16px}
 .plist{max-height:60vh;overflow:auto;padding:6px 10px 14px;display:flex;flex-direction:column;gap:4px}
 .pitem{display:flex;gap:12px;align-items:center;padding:8px;border-radius:10px;cursor:pointer}
 .pitem:hover{background:var(--soft)}
@@ -507,6 +513,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
         <label id="mOffL" title="Abstand Oberkante Motiv bis Kragen">↓ <input type="number" id="mOff" min="0" max="40" step="0.5" value="7"> cm</label>
         <label id="mCutL" title="Schnittlinie in der Vorschau zeigen"><input type="checkbox" id="mCut" checked> Schnittlinie</label>
         <label id="mDimL" title="Maße, Beschnitt und Sicherheitsabstand in der Vorschau zeigen"><input type="checkbox" id="mDim" checked> Maße</label>
+        <label id="mProofL" title="Farben so zeigen, wie sie im Druck (CMYK) ungefähr herauskommen"><input type="checkbox" id="mProof"> Druckfarben</label>
       </div>
       <div class="shirts" id="shirts">
         <button class="btn sm pro" id="knockout" title="Ebenen ausblenden, deren Farbe der Shirtfarbe entspricht – dort scheint der Stoff durch">Shirtfarbe aussparen</button>
@@ -604,10 +611,11 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
         <button class="btn wide textilonly" data-f="films">Siebdruck-Filme (PDF, 1 Seite pro Farbe)</button>
         <button class="btn prodonly" data-f="cut" title="Nur die Schnittlinie – für Schneideplotter (Cricut, Silhouette, Summa)">Schnittlinie SVG</button>
         <button class="btn prodonly" data-f="cutpdf" title="Nur die Schnittlinie als PDF">Schnittlinie PDF</button>
+        <button class="btn wide" data-f="proof" title="Eine A4-Seite mit Vorschau, Maßen, Farben und Feld für die Unterschrift">Freigabe-PDF für den Kunden</button>
       </div>
       <p class="hint textilonly">Für die Druckerei: <b>PDF</b><span class="pro"> oder <b>EPS</b></span>. Siebdruck: zusätzlich die <b>Filme</b> mit Passkreuzen.
         Zum Weiterbearbeiten: <b>SVG</b> (jede Farbe eine Ebene).</p>
-      <p class="hint prodonly">Für die Druckerei: das <b>PDF</b> – mit Beschnitt und Schnittlinie „CutContour“, im Dateinamen steht das Endformat.
+      <p class="hint prodonly">Für die Druckerei: das <b>PDF</b> – mit Beschnitt und (je nach Druckerei) Schnittlinie, im Dateinamen steht das Endformat.
         Zum Weiterbearbeiten: <b>SVG</b>. Für Schneideplotter (Cricut, Silhouette): <b>Schnittlinie SVG</b>.</p>
     </section>
     <section id="zipBox" class="hidden">
@@ -766,6 +774,17 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
   </div>
 </dialog>
 
+<dialog id="proofDlg" aria-labelledby="proofTitle">
+  <header><h3 id="proofTitle">Freigabe-PDF für den Kunden</h3></header>
+  <div class="pform">
+    <label>Kunde<input id="pfKunde" maxlength="80" autocomplete="off"></label>
+    <label>Auftrag / Nummer<input id="pfAuftrag" maxlength="60" autocomplete="off"></label>
+    <label>Stückzahl<input id="pfMenge" maxlength="30" inputmode="numeric" autocomplete="off"></label>
+    <label>Hinweis an den Kunden<textarea id="pfNotiz" rows="2" maxlength="300"></textarea></label>
+    <p class="hint">Alles freiwillig. Das PDF zeigt Vorschau, Maße, Farben und Felder für Datum und Unterschrift.</p>
+  </div>
+  <div class="pbtns"><button class="btn sm" id="pfCancel">Abbrechen</button><button class="btn sm primary" id="pfOk">PDF erstellen</button></div>
+</dialog>
 <dialog id="openDlg">
   <header><h3>Projekt öffnen</h3></header>
   <div class="plist" id="plist"></div>
@@ -810,6 +829,45 @@ function dE00(a, b) {  // CIEDE2000
   const Rt = -2 * Math.sqrt(Cmp ** 7 / (Cmp ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((hm - 275) / 25) ** 2)) * rad);
   return Math.sqrt((dL / Sl) ** 2 + (dC / Sc) ** 2 + (dH / Sh) ** 2 + Rt * (dC / Sc) * (dH / Sh));
 }
+// ---------- CMYK: Näherung des Druckfarbraums (ISO Coated v2 / FOGRA39).
+// Je Farbton ein Dreieck Papierweiß – kräftigste Druckfarbe – Schwarz im L/C-Schnitt; außerhalb wird die Farbe stumpfer.
+function labToHex([L, a, b]) {
+  const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+  const inv = t => t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787;
+  const x = inv(fx) * 0.95047, y = inv(fy), z = inv(fz) * 1.08883;
+  const lin = [x * 3.2406 - y * 1.5372 - z * 0.4986, -x * 0.9689 + y * 1.8758 + z * 0.0415, x * 0.0557 - y * 0.2040 + z * 1.0570];
+  const gam = c => { c = Math.max(0, Math.min(1, c)); return Math.round(255 * (c > 0.0031308 ? 1.055 * c ** (1 / 2.4) - 0.055 : 12.92 * c)); };
+  return '#' + lin.map(gam).map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+const CMYK_W = 95, CMYK_K = 12;  // Helligkeit von Papier und Schwarz
+const CMYK_CUSPS = [[55, -37, -50], [24, 22, -46], [48, 74, -3], [47, 68, 48], [89, -5, 93], [50, -65, 27]]  // C B M R Y G
+  .map(([L, a, b]) => ({ L, C: Math.hypot(a, b), h: (Math.atan2(b, a) * 180 / Math.PI + 360) % 360 })).sort((x, y) => x.h - y.h);
+const cmykCache = new Map();
+function cmykCheck(hex) {
+  hex = (hex || '#000000').toUpperCase();
+  if (cmykCache.has(hex)) return cmykCache.get(hex);
+  const [L, a, b] = lab(hex), C = Math.hypot(a, b), h = (Math.atan2(b, a) * 180 / Math.PI + 360) % 360;
+  const n = CMYK_CUSPS.length; let i = CMYK_CUSPS.findIndex(c => c.h > h); if (i < 0) i = 0;
+  const c1 = CMYK_CUSPS[i], c0 = CMYK_CUSPS[(i - 1 + n) % n];
+  const span = (c1.h - c0.h + 360) % 360 || 360, t = ((h - c0.h + 360) % 360) / span;
+  const Lc = c0.L + (c1.L - c0.L) * t, Cc = c0.C + (c1.C - c0.C) * t;
+  const cmax = Lx => 1.12 * (Lx >= Lc ? Cc * (CMYK_W - Lx) / (CMYK_W - Lc) : Cc * (Lx - CMYK_K) / (Lc - CMYK_K));
+  let r = { ok: true, dE: 0, proofHex: hex };
+  if (C > cmax(Math.min(CMYK_W, Math.max(CMYK_K, L))) + 0.5) {
+    // nächstliegende druckbare Farbe gleichen Farbtons: Rand des Farbraums absuchen (Helligkeit darf sich ändern)
+    let best = null, bd = 1e9;
+    for (let Lx = CMYK_K; Lx <= CMYK_W; Lx += 1) {
+      const k = Math.min(1, cmax(Lx) / C), P = [Lx, a * k, b * k], d = dE00([L, a, b], P);
+      if (d < bd) { bd = d; best = P; }
+    }
+    r = { ok: bd <= 6, dE: bd, proofHex: labToHex(best) };
+  }
+  cmykCache.set(hex, r); return r;
+}
+// Digitaldruck (CMYK): Sticker & Co. und DTF – bei Siebdruck/Plotter gibt es Volltonfarben
+const isDigital = f => !!prod(f) || ['dtf', 'detail'].includes(state.preset);
+const cmykOut = f => !f || !f.result || !isDigital(f) ? [] : f.result.layers
+  .filter(l => l.role === 'color' && !(f.edits[l.pi] || {}).hidden).map(l => layerHex(f, l.pi)).filter(h => !cmykCheck(h).ok);
 function nearestPantone(hex) {
   const l = lab(hex); let best = null, bd = 1e9;
   for (const p of state.pantone) { const d = dE00(l, p.lab); if (d < bd) { bd = d; best = p; } }
@@ -1108,6 +1166,12 @@ function renderResult() {
       </div>
       <div class="pms"></div>`;
     const pmsBox = d.querySelector('.pms');
+    const ck = !ub && !e.hidden && isDigital(f) ? cmykCheck(hex) : null;
+    if (ck && !ck.ok) {
+      d.insertAdjacentHTML('beforeend', `<div class="cmykw" title="Diese Bildschirmfarbe liegt außerhalb des Druckfarbraums (CMYK, Näherung) und wird im Druck stumpfer.">⚠ im Druck stumpfer <span class="pd" style="background:${ck.proofHex}"></span>≈ ${ck.proofHex}
+        <button class="linkbtn">übernehmen</button></div>`);
+      d.querySelector('.cmykw button').onclick = () => { f.edits[l.pi] = { ...f.edits[l.pi], hex: ck.proofHex, pantone: undefined }; commit(f); renderResult(); };
+    }
     if (ub || isWhite(hex)) pmsBox.remove();
     else if (e.pantone) {
       pmsBox.classList.add('ok');
@@ -1908,6 +1972,7 @@ function fileBase(f) {
 document.querySelectorAll('#dlBox [data-f]').forEach(b => b.onclick = () => downloadFile(cur(), b.dataset.f, b));
 async function downloadFile(f, kind, b) {
   if (!f || !f.result) return;
+  if (kind === 'proof') return openProof(f, b);
   const c = compose(f), cutOnly = kind === 'cut' || kind === 'cutpdf';
   if (cutOnly && !c) return toast('Schnittlinien gibt es für Sticker, Aufnäher und Buttons');
   const svg = cutOnly ? c.cutSvg : c ? c.svg : editedSvg(f);
@@ -1935,6 +2000,55 @@ $('#zipBtn').onclick = () => busyBtn($('#zipBtn'), async () => {
   if (!r.ok) throw new Error((await r.json()).detail);
   save(await r.blob(), `${slug($('#pname').value)}.zip`);
 });
+// ---------- Freigabe-PDF: Daten aus Format-Karte, Farben aus den Ebenen; gezeichnet wird auf dem Server bzw. in der App
+const unesc = t => new DOMParser().parseFromString(`<i>${t}</i>`, 'text/html').body.textContent;
+function proofData(f) {
+  const c = compose(f), p = prod(f), r = f.result, rows = [];
+  const colors = r.layers.filter(l => (l.role === 'color' || l.role === 'underbase') && !(f.edits[l.pi] || {}).hidden)
+    .map(l => { const hx = layerHex(f, l.pi); return { hex: hx, name: l.role === 'underbase' ? 'Unterleger Weiß' : ((f.edits[l.pi] || {}).pantone || hx) }; });
+  let svg, title, backdrop = null;
+  if (c && p) {
+    rows.push(['Produkt', PRODUCTS[p.type] + (p.type === 'button' ? '' : ` · ${SHAPES[p.shape] || ''}`)]);
+    for (const [l, , v] of formatInfo(f).rows) rows.push([l, unesc(v)]);
+    if (p.type === 'sticker') rows.push(['Material', p.transparent ? `Transparente Folie${c.whiteName ? ' mit Weißdruck' : ''}` : `bedruckt, Hintergrund ${p.bg}`]);
+    if (p.type === 'sticker' && !p.transparent) rows.push(['Beschnitt', `${fmt(p.bleed)} mm`]);
+    if (p.type === 'patch') rows.push(['Rand', `${fmt(p.border)} mm, ${p.borderColor}`], ['Stoff', p.bg]);
+    if (p.type !== 'button') rows.push(['Schnittlinie', c.hasCut ? `Sonderfarbe „${c.cutName}“` : 'legt die Druckerei an']);
+    const cutG = (c.cutSvg.match(/<g id="CutContour"[\s\S]*?<\/g>/) || [''])[0];
+    svg = c.hasCut ? c.svg : c.svg.replace('</svg>', cutG + '\n</svg>');
+    if (p.type === 'sticker' && p.transparent) backdrop = '#E9E9E9';
+    title = `${f.name} – ${PRODUCTS[p.type]} ${p.type === 'button' ? `Ø ${fmt(p.d)} mm` : `${fmt(c.endMm[0])} × ${fmt(c.endMm[1])} mm`}`;
+  } else {
+    const wcm = +f.settings.width_cm, hcm = wcm * r.height / r.width, pr = state.presets[state.preset];
+    rows.push(['Produkt', 'T-Shirt & Textil'], ['Druckverfahren', pr ? pr.label : state.preset],
+              ['Druckgröße', `${fmt(wcm)} × ${fmt(hcm)} cm`], ['Textilfarbe', state.shirt.toUpperCase()], ['Farben', String(colors.length)]);
+    svg = editedSvg(f); backdrop = state.shirt;
+    title = `${f.name} – Druck ${fmt(wcm)} × ${fmt(hcm)} cm`;
+  }
+  const subtitle = ($('#pname').value || '').trim();
+  return { svg, meta: { title, subtitle: subtitle && subtitle !== 'Unbenanntes Projekt' ? subtitle : '', rows, colors, backdrop,
+                        date: new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) } };
+}
+let proofFor = null;
+function openProof(f, b) {
+  let last = {}; try { last = JSON.parse(store.get('proof') || '{}'); } catch (e) { /* leer */ }
+  for (const k of ['Kunde', 'Auftrag', 'Menge', 'Notiz']) $('#pf' + k).value = last[k.toLowerCase()] || '';
+  proofFor = { f, b }; $('#proofDlg').showModal(); $('#pfKunde').focus();
+}
+$('#pfCancel').onclick = () => $('#proofDlg').close();
+$('#pfOk').onclick = () => {
+  const { f, b } = proofFor || {}; if (!f) return;
+  const form = {}; for (const k of ['Kunde', 'Auftrag', 'Menge', 'Notiz']) form[k.toLowerCase()] = $('#pf' + k).value.trim();
+  store.set('proof', JSON.stringify(form)); $('#proofDlg').close();
+  busyBtn(b || $('#pfOk'), async () => {
+    const { svg, meta } = proofData(f), name = prod(f) ? fileBase(f) : f.name;
+    const fd = new FormData(); fd.append('svg', svg); fd.append('fmt', 'proof'); fd.append('name', name);
+    fd.append('meta', JSON.stringify({ ...meta, ...form }));
+    const r = await fetch('/api/export', { method: 'POST', body: fd });
+    if (!r.ok) throw new Error((await r.json()).detail);
+    save(await r.blob(), `${name}_Freigabe.pdf`);
+  });
+};
 async function busyBtn(b, fn) {
   b.disabled = true; const t = b.textContent; b.textContent = 'Wird erstellt …';
   try { await fn(); } catch (e) { alert('Export fehlgeschlagen: ' + e.message); }
@@ -2326,7 +2440,9 @@ function dimLines(c, round, k = 1) {
 function productSvg(f, opts = {}) {
   const c = compose(f), p = prod(f); if (!c) return '';
   const id = opts.id || 'p';  // eigene IDs, weil Vorschau und Assistent gleichzeitig im Dokument sein können
-  const k = opts.k || 1, vb = productBox(f, opts.dims, k), u = c.u, sh = Math.max(vb[2], vb[3]) * 0.012, bg = p.bg || '#FFFFFF';
+  const pf = h => opts.proof ? cmykCheck(h).proofHex : h;
+  const proofArt = s => opts.proof ? s.replace(/fill="(#[0-9A-Fa-f]{6})"/g, (_, h) => `fill="${pf(h)}"`) : s;
+  const k = opts.k || 1, vb = productBox(f, opts.dims, k), u = c.u, sh = Math.max(vb[2], vb[3]) * 0.012, bg = pf(p.bg || '#FFFFFF');
   const defs = `<filter id="${id}drop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="${sh}" stdDeviation="${sh * 1.4}" flood-opacity=".28"/></filter>
     <clipPath id="${id}clip"><path d="${c.cut}" clip-rule="evenodd"/></clipPath>
     <pattern id="${id}chk" width="${sh * 8}" height="${sh * 8}" patternUnits="userSpaceOnUse"><rect width="${sh * 8}" height="${sh * 8}" fill="#fff"/><rect width="${sh * 4}" height="${sh * 4}" fill="#e6e6e6"/><rect x="${sh * 4}" y="${sh * 4}" width="${sh * 4}" height="${sh * 4}" fill="#e6e6e6"/></pattern>
@@ -2336,10 +2452,10 @@ function productSvg(f, opts = {}) {
   if (p.type === 'sticker') {
     const under = c.whiteD ? `<g fill="#fff" fill-rule="evenodd">${c.whiteD}</g>` : '';
     body = `<g filter="url(#${id}drop)"><path d="${c.cut}" fill="${p.transparent ? `url(#${id}chk)` : bg}"/></g>
-      <g clip-path="url(#${id}clip)">${under}${c.artClear ?? c.artSvg}<path d="${c.cut}" fill="url(#${id}shine)" opacity=".5"/></g>`;
+      <g clip-path="url(#${id}clip)">${under}${proofArt(c.artClear ?? c.artSvg)}<path d="${c.cut}" fill="url(#${id}shine)" opacity=".5"/></g>`;
   } else if (p.type === 'patch') {
     body = `<g filter="url(#${id}drop)"><path d="${c.cut}" fill="${bg}"/></g>
-      <g clip-path="url(#${id}clip)">${c.artSvg}<path d="${c.cut}" fill="#000" filter="url(#${id}tex)" opacity=".25"/></g>
+      <g clip-path="url(#${id}clip)">${proofArt(c.artSvg)}<path d="${c.cut}" fill="#000" filter="url(#${id}tex)" opacity=".25"/></g>
       ${c.inner ? `<path d="${c.cut}${c.inner}" fill="${p.borderColor}" fill-rule="evenodd"/>
       <path d="${c.mid}" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="${0.25 * u}" stroke-dasharray="${0.5 * u} ${0.35 * u}"/>
       <path d="${c.mid}" fill="none" stroke="#000" stroke-opacity=".25" stroke-width="${p.border * u * 0.9}" stroke-dasharray="${0.12 * u} ${0.5 * u}"/>` : ''}`;
@@ -2347,7 +2463,7 @@ function productSvg(f, opts = {}) {
     const r = p.d / 2 * u;
     body = `<clipPath id="${id}face"><circle cx="${c.cx}" cy="${c.cy}" r="${r}"/></clipPath>
       <g filter="url(#${id}drop)"><circle cx="${c.cx}" cy="${c.cy}" r="${r}" fill="${bg}"/></g>
-      <g clip-path="url(#${id}face)">${c.artSvg}</g>
+      <g clip-path="url(#${id}face)">${proofArt(c.artSvg)}</g>
       <circle cx="${c.cx}" cy="${c.cy}" r="${r}" fill="url(#${id}shine)"/>
       <circle cx="${c.cx}" cy="${c.cy}" r="${r - 0.3 * u}" fill="none" stroke="#000" stroke-opacity=".18" stroke-width="${0.6 * u}"/>`;
   }
@@ -2366,7 +2482,7 @@ function productSvg(f, opts = {}) {
 function renderProductMock(f) {
   const c = compose(f), box = $('#mock'), note = $('#mocknote');
   if (!c) { box.innerHTML = ''; note.textContent = 'Kein Motiv sichtbar – blende mindestens eine Farbebene ein.'; return; }
-  box.innerHTML = productSvg(f, { cut: $('#mCut').checked, dims: showDims(), id: 'pm' });
+  box.innerHTML = productSvg(f, { cut: $('#mCut').checked, dims: showDims(), proof: $('#mProof').checked, id: 'pm' });
   const info = formatInfo(f);
   note.classList.toggle('bad', info.warns.length > 0);
   note.textContent = info.line + (info.warns.length ? ` · ⚠ ${info.warns[0]}` : '');
@@ -2404,6 +2520,9 @@ function formatInfo(f) {
     if (c.warn) bad(c.warn, 'gap');
   }
   if (iss) bad(`${iss} Problemstelle${iss > 1 ? 'n' : ''} im Druck-Check`, 'check'); else ok('Druck-Check: alles druckbar');
+  const out = cmykOut(f);
+  if (out.length) bad(`${out.length} Farbe${out.length > 1 ? 'n werden' : ' wird'} im Druck (CMYK) stumpfer als am Bildschirm`, 'cmyk');
+  else ok('Farben liegen im Druckfarbraum (CMYK)');
   if (p.type === 'sticker' && p.profile) {
     const pr = profileById(p.profile);
     rows.push(['Druckerei', c.hasCut ? `Schnittlinie „${esc(c.cutName)}“` : 'ohne Schnittlinie in der Datei', esc(pr ? pr.name : 'Eigene Werte')]);
@@ -2426,12 +2545,12 @@ function fmtCardHtml(info, mode) {
   if (!info) return '';
   const list = mode === 'all' ? info.checks : mode === 'warn' ? info.checks.filter(k => !k.ok) : [];
   return `<div class="fmt">${info.rows.map(([l, s, v]) => `<div><span>${l}<small>${s}</small></span><b>${v}</b></div>`).join('')}</div>` +
-    (list.length ? `<ul class="clist">${list.map(k => `<li class="${k.ok ? '' : 'w'}"><span>${esc(k.text)}</span>${!k.ok && k.go ? `<button class="linkbtn" data-go="${k.go}">${k.go === 'check' ? 'Ansehen' : 'Ändern'}</button>` : ''}</li>`).join('')}</ul>` : '');
+    (list.length ? `<ul class="clist">${list.map(k => `<li class="${k.ok ? '' : 'w'}"><span>${esc(k.text)}</span>${!k.ok && k.go ? `<button class="linkbtn" data-go="${k.go}">${k.go === 'check' || k.go === 'cmyk' ? 'Ansehen' : 'Ändern'}</button>` : ''}</li>`).join('')}</ul>` : '');
 }
 function bindGo(el) { el.querySelectorAll('[data-go]').forEach(b => b.onclick = () => goFix(b.dataset.go)); }
 function goFix(k) {
   if ($('#wizDlg').open) { if (k === 'size') return wizGo(2); $('#wizDlg').close(); }
-  if (k === 'check') return setTab('layers');
+  if (k === 'check' || k === 'cmyk') return setTab('layers');
   setTab('settings');
   const el = k === 'size' ? $('#prodOpts .dims') : $(`#prodOpts [data-k="${k}"]`);
   flash(el ? (el.closest('.field') || el) : $('#prodOpts'));
@@ -2443,7 +2562,8 @@ function renderFmtBox(f) {
   else {
     const r = f.result, wcm = +f.settings.width_cm, hcm = wcm * r.height / r.width, iss = checkTotal(f);
     el.innerHTML = `<div class="fmt"><div><span>Druckgröße<small>Breite × Höhe des Motivs</small></span><b>${fmt(wcm)} × ${fmt(hcm)} cm</b></div></div>
-      <ul class="clist"><li class="${iss ? 'w' : ''}"><span>${iss ? `${iss} Problemstelle${iss > 1 ? 'n' : ''} im Druck-Check` : 'Druck-Check: alles druckbar'}</span>${iss ? '<button class="linkbtn" data-go="check">Ansehen</button>' : ''}</li></ul>`;
+      <ul class="clist"><li class="${iss ? 'w' : ''}"><span>${iss ? `${iss} Problemstelle${iss > 1 ? 'n' : ''} im Druck-Check` : 'Druck-Check: alles druckbar'}</span>${iss ? '<button class="linkbtn" data-go="check">Ansehen</button>' : ''}</li>` +
+      (isDigital(f) && cmykOut(f).length ? `<li class="w"><span>${cmykOut(f).length} Farbe(n) werden im Druck (CMYK) stumpfer</span><button class="linkbtn" data-go="cmyk">Ansehen</button></li>` : '') + `</ul>`;
   }
   bindGo(el);
 }
@@ -2668,6 +2788,7 @@ function renderProdInfo() {
 }
 document.querySelectorAll('#products .prod').forEach(b => b.onclick = () => { if (!cur() || !cur().result) return toast('Lade zuerst ein Motiv'); setProduct(b.dataset.p); });
 $('#mCut').onchange = () => renderMockup();
+$('#mProof').onchange = () => renderMockup();
 $('#mDim').onchange = () => { renderMockup(); fit(); };
 
 // ================================================================ Sticker-Assistent
@@ -2731,7 +2852,8 @@ function renderWiz() {
     const multi = state.files.filter(g => g.result).length > 1;
     h = `${fmtCardHtml(formatInfo(f), 'all')}
       <button class="btn primary wbig" id="wzPdf">PDF für die Druckerei herunterladen</button>
-      <div class="wrow"><button class="btn" id="wzCut" title="Nur die Schnittlinie – für Schneideplotter (Cricut, Silhouette)">Schnittlinie für Plotter (SVG)</button>
+      <div class="wrow"><button class="btn" id="wzProof" title="A4-Seite mit Vorschau, Maßen und Unterschriftsfeld">Freigabe-PDF für den Kunden</button>
+        <button class="btn" id="wzCut" title="Nur die Schnittlinie – für Schneideplotter (Cricut, Silhouette)">Schnittlinie für Plotter (SVG)</button>
         ${multi ? '<button class="btn" id="wzAll">Für alle Motive übernehmen</button>' : ''}</div>
       <p class="hint">${cutName(p) ? `Im PDF stecken Druckbild, Beschnitt und die Schnittlinie „${esc(cutName(p))}“.` : 'Im PDF stecken Druckbild und Beschnitt – die Kontur legt die Druckerei selbst an.'} Gib der Druckerei das <b>Endformat</b> an – es steht auch im Dateinamen.</p>`;
   }
@@ -2751,6 +2873,7 @@ function renderWiz() {
   const bg = b.querySelector('#wzBg'); if (bg) bg.onchange = () => setProdOpt('bg', bg.value.toUpperCase());
   on('#wzPdf', e => { markStep('export'); downloadFile(cur(), 'pdf', e.currentTarget); });
   on('#wzCut', e => downloadFile(cur(), 'cut', e.currentTarget));
+  on('#wzProof', e => downloadFile(cur(), 'proof', e.currentTarget));
   on('#wzAll', applyProductToAll);
   bindGo(b);
 }

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .engine import PRESETS, Options, vectorize
-from .export import SUFFIX, build_zip, convert, safe_name
+from .export import PROOF_SUFFIX, SUFFIX, build_zip, convert, proof_pdf, safe_name
 
 STATIC = Path(__file__).parent / "static"
 PROJECTS = Path(os.environ.get("VEKTORWERK_PROJECTS") or Path(__file__).resolve().parent.parent / "projekte")
@@ -163,12 +163,25 @@ def api_vectorize(
 
 @app.post("/api/export")
 def api_export(svg: str = Form(...), fmt: str = Form(...), name: str = Form("motiv"),
-               width_cm: float = Form(28.0)) -> Response:
+               width_cm: float = Form(28.0), meta: str = Form("")) -> Response:
     if len(svg) > MAX_SVG:
         raise HTTPException(413, "SVG zu groß.")
-    if fmt not in SUFFIX:
+    if fmt not in SUFFIX and fmt != "proof":
         raise HTTPException(400, "Unbekanntes Format.")
     base = safe_name(name)
+    if fmt == "proof":  # Freigabe-PDF für Kunden: Daten und Farben berechnet die Oberfläche
+        try:
+            m = json.loads(meta or "{}")
+            assert isinstance(m, dict) and len(meta) < 100_000
+        except Exception as e:
+            raise HTTPException(400, "Ungültige Angaben für die Freigabe.") from e
+        try:
+            with _WORK:
+                body = proof_pdf(svg, m, base)
+        except Exception as e:
+            raise HTTPException(500, f"Export fehlgeschlagen: {e}") from e
+        return Response(body, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{base}{PROOF_SUFFIX}"'})
     try:
         with _WORK:
             body, mime = convert(svg, fmt, max(1.0, min(float(width_cm), 200.0)), base)

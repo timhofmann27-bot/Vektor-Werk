@@ -3,12 +3,14 @@ package de.vektorwerk.app
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.util.Xml
 import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
@@ -288,6 +290,138 @@ object Exporter {
             c.drawLine((x + sx * 3).toFloat(), y.toFloat(), (x + sx * (3 + l)).toFloat(), y.toFloat(), p)
             c.drawLine(x.toFloat(), (y + sy * 3).toFloat(), x.toFloat(), (y + sy * (3 + l)).toFloat(), p)
         }
+    }
+
+    // ------------------------------------------------------------ Freigabe-PDF (A4) für Kunden – wie export.proof_pdf
+
+    private const val A4_W = 210.0; private const val A4_H = 297.0; private const val PM = 15.0
+    private val CUT_STROKE = Color.rgb(0xE6, 0x00, 0x7E)
+
+    private fun wrap(t: String, p: Paint, width: Float): List<String> {
+        val out = ArrayList<String>()
+        for (para in t.split('\n')) {
+            var line = ""
+            for (w in para.split(' ').filter { it.isNotEmpty() }) {
+                val cand = if (line.isEmpty()) w else "$line $w"
+                if (line.isNotEmpty() && p.measureText(cand) > width) { out.add(line); line = w } else line = cand
+            }
+            out.add(line)
+        }
+        return out
+    }
+
+    private fun tx(size: Float, bold: Boolean = false, color: Int = Color.BLACK, right: Boolean = false) =
+        text(size, bold).apply { this.color = color; if (right) textAlign = Paint.Align.RIGHT }
+
+    private fun parseHex(h: String?): Int = try { Color.parseColor(h ?: "#000000") } catch (_: Exception) { Color.BLACK }
+
+    fun proof(svg: String, meta: JSONObject, name: String): ByteArray {
+        val doc = parse(svg)
+        val grey = Color.rgb(0x55, 0x55, 0x55)
+        val pdf = PdfDocument()
+        val pg = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        val c = pg.canvas
+        c.scale(PT_PER_MM.toFloat(), PT_PER_MM.toFloat())
+        c.drawColor(Color.WHITE)
+        val today = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date())
+        c.drawText("Druckfreigabe", PM.toFloat(), 22f, tx(7.5f, true))
+        c.drawText(meta.optString("date").ifEmpty { today }, (A4_W - PM).toFloat(), 22f, tx(3.6f, color = grey, right = true))
+        c.drawLine(PM.toFloat(), 26.5f, (A4_W - PM).toFloat(), 26.5f, stroke(0.35f))
+        c.drawText(meta.optString("title").ifEmpty { name }, PM.toFloat(), 33.5f, tx(4.6f, true))
+        meta.optString("subtitle").takeIf { it.isNotEmpty() }?.let { c.drawText(it, PM.toFloat(), 39f, tx(3.4f, color = grey)) }
+
+        // Vorschau
+        val bx = PM; val by = 43.0; val bw = A4_W - 2 * PM; val bh = 92.0; val pad = 8.0
+        c.drawRect(bx.toFloat(), by.toFloat(), (bx + bw).toFloat(), (by + bh).toFloat(), fillPaint(Color.rgb(0xF4, 0xF4, 0xF2)))
+        val k = min((bw - 2 * pad) / doc.vbW, (bh - 2 * pad) / doc.vbH)
+        val w = doc.vbW * k; val h = doc.vbH * k
+        val x0 = bx + (bw - w) / 2; val y0 = by + (bh - h) / 2
+        meta.optString("backdrop").takeIf { it.isNotEmpty() }?.let {
+            c.drawRect(x0.toFloat(), y0.toFloat(), (x0 + w).toFloat(), (y0 + h).toFloat(), fillPaint(parseHex(it)))
+        }
+        val fills = doc.groups.filter { it.role != "cut" && it.role != "white" }
+        val cuts = doc.groups.filter { it.role == "cut" }
+        drawDoc(c, doc, x0, y0, w, h, fills)
+        if (cuts.isNotEmpty()) {
+            c.save(); c.translate(x0.toFloat(), y0.toFloat()); c.scale(k.toFloat(), k.toFloat())
+            c.translate(-doc.vbX.toFloat(), -doc.vbY.toFloat())
+            val dash = (1.6 / k).toFloat()
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = (0.35 / k).toFloat(); color = CUT_STROKE
+                pathEffect = DashPathEffect(floatArrayOf(dash, dash * 0.6f), 0f) }
+            for (g in cuts) for (segs in g.paths) c.drawPath(toPath(segs), p)
+            c.restore()
+            c.drawText("- - - Schnittkante", (bx + bw - 3).toFloat(), (by + bh - 3).toFloat(), tx(2.8f, color = CUT_STROKE, right = true))
+        }
+
+        // Daten links, Auftrag und Farben rechts
+        val y = by + bh + 9
+        c.drawText("Daten", PM.toFloat(), y.toFloat(), tx(3.8f, true))
+        var ry = y + 6
+        val rows = meta.optJSONArray("rows") ?: JSONArray()
+        for (i in 0 until min(rows.length(), 14)) {
+            val r = rows.optJSONArray(i) ?: continue
+            c.drawText(r.optString(0), PM.toFloat(), ry.toFloat(), tx(3.2f, color = grey))
+            val vp = tx(3.3f, true); val lines = wrap(r.optString(1), vp, 52f).take(3)
+            lines.forEachIndexed { j, ln -> c.drawText(ln, (PM + 34).toFloat(), (ry + j * 4.2).toFloat(), vp) }
+            ry += 5.6 + (lines.size - 1) * 4.2
+        }
+        val cx = 112.0
+        c.drawText("Auftrag", cx.toFloat(), y.toFloat(), tx(3.8f, true))
+        var cy = y + 6
+        for ((label, key) in listOf("Kunde" to "kunde", "Auftrag" to "auftrag", "Stückzahl" to "menge")) {
+            c.drawText(label, cx.toFloat(), cy.toFloat(), tx(3.2f, color = grey))
+            val v = meta.optString(key).trim()
+            if (v.isNotEmpty()) c.drawText(wrap(v, tx(3.3f, true), 60f).first(), (cx + 22).toFloat(), cy.toFloat(), tx(3.3f, true))
+            else c.drawLine((cx + 22).toFloat(), (cy + 0.8).toFloat(), (A4_W - PM).toFloat(), (cy + 0.8).toFloat(),
+                stroke(0.25f).apply { color = Color.rgb(0xBB, 0xBB, 0xBB) })
+            cy += 6.2
+        }
+        val colors = meta.optJSONArray("colors") ?: JSONArray()
+        val nc = min(colors.length(), 12)
+        if (nc > 0) {
+            cy += 3
+            c.drawText("Farben", cx.toFloat(), cy.toFloat(), tx(3.8f, true))
+            cy += 6
+            for (i in 0 until nc) {
+                val o = colors.optJSONObject(i) ?: continue
+                val xx = (cx + (i % 2) * 42).toFloat(); val yy = (cy + (i / 2) * 6).toFloat()
+                c.drawRect(xx, yy - 3.4f, xx + 4.2f, yy + 0.8f, fillPaint(parseHex(o.optString("hex"))))
+                c.drawRect(xx, yy - 3.4f, xx + 4.2f, yy + 0.8f, stroke(0.2f).apply { color = Color.rgb(0x99, 0x99, 0x99) })
+                c.drawText(o.optString("name").ifEmpty { o.optString("hex") }.take(22), xx + 6f, yy, tx(3.0f))
+            }
+            cy += ((nc + 1) / 2) * 6
+        }
+        var yb = max(ry, cy) + 4
+        val note = meta.optString("notiz").trim()
+        if (note.isNotEmpty()) {
+            c.drawText("Hinweis", PM.toFloat(), yb.toFloat(), tx(3.8f, true))
+            val lines = wrap(note, tx(3.3f), (A4_W - 2 * PM).toFloat()).take(4)
+            lines.forEachIndexed { i, ln -> c.drawText(ln, PM.toFloat(), (yb + 6 + i * 4.4).toFloat(), tx(3.3f)) }
+            yb += 8 + lines.size * 4.4
+        }
+
+        // Freigabe
+        val fy = max(yb + 2, 236.0)
+        c.drawLine(PM.toFloat(), fy.toFloat(), (A4_W - PM).toFloat(), fy.toFloat(), stroke(0.35f))
+        val info = "Bitte prüfen Sie Motiv, Schreibweise, Farben und Maße. Farben am Bildschirm können vom Druck abweichen. " +
+            "Mit Ihrer Unterschrift geben Sie den Druck in dieser Form frei."
+        wrap(info, tx(3.1f), (A4_W - 2 * PM).toFloat()).forEachIndexed { i, ln ->
+            c.drawText(ln, PM.toFloat(), (fy + 6 + i * 4.2).toFloat(), tx(3.1f, color = Color.rgb(0x33, 0x33, 0x33)))
+        }
+        val cyb = (fy + 20).toFloat()
+        listOf("Freigegeben", "Freigegeben mit Änderungen", "Nicht freigegeben").forEachIndexed { i, lab ->
+            val xx = (PM + i * 60).toFloat()
+            c.drawRect(xx, cyb - 3.6f, xx + 4.2f, cyb + 0.6f, stroke(0.3f))
+            c.drawText(lab, xx + 6.5f, cyb, tx(3.3f))
+        }
+        val ly = cyb + 18
+        c.drawLine(PM.toFloat(), ly, (PM + 60).toFloat(), ly, stroke(0.3f))
+        c.drawLine((PM + 75).toFloat(), ly, (A4_W - PM).toFloat(), ly, stroke(0.3f))
+        c.drawText("Datum", PM.toFloat(), ly + 4.5f, tx(2.9f, color = grey))
+        c.drawText("Unterschrift", (PM + 75).toFloat(), ly + 4.5f, tx(2.9f, color = grey))
+        c.drawText("Erstellt mit Vektorwerk", (A4_W - PM).toFloat(), (A4_H - 8).toFloat(), tx(2.6f, color = Color.rgb(0x99, 0x99, 0x99), right = true))
+        pdf.finishPage(pg)
+        return ByteArrayOutputStream().also { pdf.writeTo(it); pdf.close() }.toByteArray()
     }
 
     // ------------------------------------------------------------ ZIP

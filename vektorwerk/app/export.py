@@ -141,6 +141,142 @@ def films_pdf(svg: str, name: str, width_cm: float) -> bytes:
     return buf.getvalue()
 
 
+# ---------------------------------------------------------------- Freigabe-PDF (A4) für Kunden
+A4_W, A4_H, PM = 210.0, 297.0, 15.0
+CUT_STROKE = "#E6007E"
+
+
+def _wrap(text: str, size: float, width_mm: float) -> list[str]:
+    """Grober Zeilenumbruch: DejaVu Sans ist im Mittel ~0,55 × Schriftgröße breit."""
+    per = max(8, int(width_mm / (size * 0.55)))
+    out: list[str] = []
+    for para in str(text).splitlines() or [""]:
+        line = ""
+        for word in para.split():
+            if line and len(line) + 1 + len(word) > per:
+                out.append(line)
+                line = word
+            else:
+                line = f"{line} {word}".strip()
+        out.append(line)
+    return out
+
+
+def _t(x: float, y: float, s: str, size: float = 3.4, bold: bool = False, color: str = "#000", anchor: str = "start") -> str:
+    weight = ' font-weight="bold"' if bold else ""
+    return (f'<text x="{x:.2f}" y="{y:.2f}" {FONT} font-size="{size}" fill="{color}" text-anchor="{anchor}"'
+            f"{weight}>{escape(str(s))}</text>")
+
+
+def _motif(svg: str):
+    """Ebenen fürs Vorschaubild: Farbflächen und Schnittlinie (gestrichelt). Weißdruck liegt darunter und fehlt hier."""
+    root = ET.fromstring(svg.encode("utf-8"))
+    vb = [float(v) for v in root.get("viewBox", "0 0 100 100").replace(",", " ").split()]
+    fills, cuts = [], []
+    for g in root.iter(f"{{{SVG_NS}}}g"):
+        if not g.get("data-color"):
+            continue
+        role = g.get("data-role")
+        if role == "white":
+            continue
+        (cuts if role == "cut" else fills).append((g.get("fill") or g.get("data-color"), _paths(g)))
+    return vb, fills, cuts
+
+
+def proof_pdf(svg: str, meta: dict, name: str) -> bytes:
+    vb, fills, cuts = _motif(svg)
+    today = date.today().strftime("%d.%m.%Y")
+    o = [f'<rect width="{A4_W}" height="{A4_H}" fill="#fff"/>',
+         _t(PM, 22, "Druckfreigabe", 7.5, True),
+         _t(A4_W - PM, 22, meta.get("date") or today, 3.6, color="#555", anchor="end"),
+         f'<path d="M{PM} 26.5H{A4_W - PM}" stroke="#000" stroke-width="0.35"/>',
+         _t(PM, 33.5, meta.get("title") or name, 4.6, True)]
+    sub = meta.get("subtitle")
+    if sub:
+        o.append(_t(PM, 39, sub, 3.4, color="#555"))
+
+    # Vorschau
+    bx, by, bw, bh = PM, 43.0, A4_W - 2 * PM, 92.0
+    o.append(f'<rect x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="2" fill="#F4F4F2" stroke="#DDD" stroke-width="0.3"/>')
+    pad = 8.0
+    k = min((bw - 2 * pad) / vb[2], (bh - 2 * pad) / vb[3])
+    w, h = vb[2] * k, vb[3] * k
+    x0, y0 = bx + (bw - w) / 2, by + (bh - h) / 2
+    back = meta.get("backdrop")
+    if back:
+        o.append(f'<rect x="{x0:.2f}" y="{y0:.2f}" width="{w:.2f}" height="{h:.2f}" fill="{escape(back)}"/>')
+    inner = "".join(f'<g fill="{escape(c)}" fill-rule="evenodd">{p}</g>' for c, p in fills)
+    sw, dash = 0.35 / k, 1.6 / k
+    inner += "".join(f'<g fill="none" stroke="{CUT_STROKE}" stroke-width="{sw:.4f}" stroke-dasharray="{dash:.3f} {dash * 0.6:.3f}">{p}</g>'
+                     for _, p in cuts)
+    o.append(f'<svg x="{x0:.2f}" y="{y0:.2f}" width="{w:.2f}" height="{h:.2f}" viewBox="{" ".join(f"{v:g}" for v in vb)}" '
+             f'preserveAspectRatio="none">{inner}</svg>')
+    if cuts:
+        o.append(_t(bx + bw - 3, by + bh - 3, "- - - Schnittkante", 2.8, color=CUT_STROKE, anchor="end"))
+
+    # Daten (links) und Kunde/Farben (rechts)
+    y = by + bh + 9
+    o.append(_t(PM, y, "Daten", 3.8, True))
+    ry = y + 6
+    for label, value in (meta.get("rows") or [])[:14]:
+        o.append(_t(PM, ry, label, 3.2, color="#555"))
+        lines = _wrap(value, 3.3, 52)[:3]
+        for i, ln in enumerate(lines):
+            o.append(_t(PM + 34, ry + i * 4.2, ln, 3.3, True))
+        ry += 5.6 + (len(lines) - 1) * 4.2
+    cx = 112.0
+    o.append(_t(cx, y, "Auftrag", 3.8, True))
+    cy = y + 6
+    for label, key in (("Kunde", "kunde"), ("Auftrag", "auftrag"), ("Stückzahl", "menge")):
+        o.append(_t(cx, cy, label, 3.2, color="#555"))
+        val = str(meta.get(key) or "").strip()
+        if val:
+            o.append(_t(cx + 22, cy, _wrap(val, 3.3, 60)[0], 3.3, True))
+        else:
+            o.append(f'<path d="M{cx + 22} {cy + 0.8}H{A4_W - PM}" stroke="#BBB" stroke-width="0.25"/>')
+        cy += 6.2
+    colors = (meta.get("colors") or [])[:12]
+    if colors:
+        cy += 3
+        o.append(_t(cx, cy, "Farben", 3.8, True))
+        cy += 6
+        for i, c in enumerate(colors):
+            col, row = i % 2, i // 2
+            xx, yy = cx + col * 42, cy + row * 6
+            o.append(f'<rect x="{xx}" y="{yy - 3.4}" width="4.2" height="4.2" rx="0.6" fill="{escape(c.get("hex", "#000"))}" stroke="#999" stroke-width="0.2"/>')
+            o.append(_t(xx + 6, yy, str(c.get("name") or c.get("hex"))[:22], 3.0))
+        cy += ((len(colors) + 1) // 2) * 6
+    y = max(ry, cy) + 4
+    note = str(meta.get("notiz") or "").strip()
+    if note:
+        o.append(_t(PM, y, "Hinweis", 3.8, True))
+        for i, ln in enumerate(_wrap(note, 3.3, A4_W - 2 * PM)[:4]):
+            o.append(_t(PM, y + 6 + i * 4.4, ln, 3.3))
+        y += 8 + min(4, len(_wrap(note, 3.3, A4_W - 2 * PM))) * 4.4
+
+    # Freigabe
+    fy = max(y + 2, 236.0)
+    o.append(f'<path d="M{PM} {fy}H{A4_W - PM}" stroke="#000" stroke-width="0.35"/>')
+    info = ("Bitte prüfen Sie Motiv, Schreibweise, Farben und Maße. Farben am Bildschirm können vom Druck abweichen. "
+            "Mit Ihrer Unterschrift geben Sie den Druck in dieser Form frei.")
+    for i, ln in enumerate(_wrap(info, 3.1, A4_W - 2 * PM)):
+        o.append(_t(PM, fy + 6 + i * 4.2, ln, 3.1, color="#333"))
+    cyb = fy + 20
+    for i, lab in enumerate(("Freigegeben", "Freigegeben mit Änderungen", "Nicht freigegeben")):
+        xx = PM + i * 60
+        o.append(f'<rect x="{xx}" y="{cyb - 3.6}" width="4.2" height="4.2" fill="none" stroke="#000" stroke-width="0.3"/>')
+        o.append(_t(xx + 6.5, cyb, lab, 3.3))
+    ly = cyb + 18
+    o.append(f'<path d="M{PM} {ly}H{PM + 60}M{PM + 75} {ly}H{A4_W - PM}" stroke="#000" stroke-width="0.3"/>')
+    o.append(_t(PM, ly + 4.5, "Datum", 2.9, color="#555"))
+    o.append(_t(PM + 75, ly + 4.5, "Unterschrift", 2.9, color="#555"))
+    o.append(_t(A4_W - PM, A4_H - 8, "Erstellt mit Vektorwerk", 2.6, color="#999", anchor="end"))
+
+    page = (f'<svg xmlns="{SVG_NS}" width="{A4_W}mm" height="{A4_H}mm" viewBox="0 0 {A4_W} {A4_H}">'
+            + "".join(o) + "</svg>")
+    return cairosvg.svg2pdf(bytestring=page.encode("utf-8"))
+
+
 def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv") -> tuple[bytes, str]:
     raw = svg.encode("utf-8")
     if fmt == "svg":
@@ -158,6 +294,7 @@ def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv") -> tuple[b
 
 
 SUFFIX = {"svg": ".svg", "pdf": ".pdf", "eps": ".eps", "png": ".png", "films": "_Filme.pdf"}
+PROOF_SUFFIX = "_Freigabe.pdf"
 _SAFE = re.compile(r"[^\w.\- ]+")
 
 

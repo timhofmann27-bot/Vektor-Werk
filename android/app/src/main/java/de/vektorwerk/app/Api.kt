@@ -104,8 +104,14 @@ class Api(filesDir: File) {
     private fun export(r: Request): Response {
         val svg = r.fields["svg"] ?: throw HttpError(400, "SVG fehlt.")
         val fmt = r.fields["fmt"] ?: ""
-        if (fmt !in Exporter.SUFFIX) throw HttpError(400, "Unbekanntes Format.")
         val base = Exporter.safeName(r.fields["name"] ?: "motiv")
+        if (fmt == "proof") {  // Freigabe-PDF für Kunden
+            val meta = try { JSONObject(r.fields["meta"] ?: "{}") } catch (_: Exception) { throw HttpError(400, "Ungültige Angaben für die Freigabe.") }
+            val body = try { Exporter.proof(svg, meta, base) } catch (e: Exception) { throw HttpError(500, "Export fehlgeschlagen: ${e.message}") }
+            return Response(200, "application/pdf", bytes = body,
+                headers = mapOf("Content-Disposition" to "attachment; filename=\"${base}_Freigabe.pdf\""))
+        }
+        if (fmt !in Exporter.SUFFIX) throw HttpError(400, "Unbekanntes Format.")
         val width = (dbl(r.fields["width_cm"]) ?: 28.0).coerceIn(1.0, 200.0)
         val body = try { Exporter.convert(svg, fmt, width, base) } catch (e: Exception) {
             throw HttpError(500, "Export fehlgeschlagen: ${e.message}")
