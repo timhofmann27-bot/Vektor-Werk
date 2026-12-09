@@ -1,6 +1,6 @@
 [project]
 name = "vektorwerk"
-version = "1.1.0"
+version = "1.2.0"
 description = "Automatische Vektorisierung von Druckmotiven"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="111mm" height="111mm" viewBox="-30 -30 1110 1110" data-trim="0 0 1050 1050">
+<g id="hintergrund" data-color="#FFFFFF" data-role="bg" fill="#FFFFFF" fill-rule="evenodd"><path d="M-30 -30H1080V1080H-30Z"/></g>
+<g data-color="#E63946" fill="#E63946" fill-rule="evenodd"><path d="M100 500C100 300 300 200 400 200C600 200 700 300 700 500C700 700 500 800 400 800C200 800 100 700 100 500Z"/></g>
+<g data-color="#1E3557" fill="#1E3557"><path d="M750 400H1000V480H750Z"/></g>
+<g data-color="#FF00FF" data-role="cut" fill="none" stroke="#FF00FF" stroke-width="1"><path d="M0 0H1050V1050H0Z"/></g>
+</svg>

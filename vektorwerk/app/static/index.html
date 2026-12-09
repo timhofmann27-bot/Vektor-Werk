@@ -737,7 +737,15 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
           <b>Button:</b> runde Vorlage mit Umschlag für die Buttonmaschine.<br>
           Die Ansicht <b>Produkt</b> zeigt, wie es fertig aussieht.</dd>
       <dt id="h-schnitt">Schnittlinie (CutContour)</dt>
-      <dd>Die Linie, an der Sticker oder Aufnäher ausgeschnitten werden. Sie liegt als eigene Ebene „CutContour“ in Magenta in der Datei – so erkennen Druckereien und Schneideplotter sie automatisch. Sie wird nicht mitgedruckt. Für Cricut, Silhouette & Co. gibt es sie einzeln als „Schnittlinie SVG“.</dd>
+      <dd>Die Linie, an der Sticker oder Aufnäher ausgeschnitten werden. Sie liegt als <b>Sonderfarbe</b> (meist „CutContour“, in Magenta) im PDF – so erkennt die Software der Druckerei sie automatisch. Sie wird nicht mitgedruckt. Manche Druckereien (z. B. WIRmachenDRUCK) wollen <b>keine</b> Schnittlinie in der Datei und legen sie selbst an – das regelt das <b>Druckerei-Profil</b>. Für Cricut, Silhouette & Co. gibt es sie immer einzeln als „Schnittlinie SVG“.</dd>
+      <dt id="h-druckerei">Druckerei-Profil</dt>
+      <dd>Jede Druckerei hat eigene Vorgaben: wie viel Beschnitt, ob eine Schnittlinie in die Datei soll und wie die Sonderfarben heißen („CutContour“, „Thru-cut“, „RDG_WHITE“ …). Wähle bei Stickern unter <b>Druckerei</b> das passende Profil – Beschnitt, Abstand und Namen werden dann gesetzt. Im Profi-Modus kannst du die Namen ändern und als <b>eigenes Profil speichern</b>.</dd>
+      <dt id="h-weiss">Weißdruck (transparente Folie)</dt>
+      <dd>Auf Klarfolie gibt es kein weißes Papier: Weiße Motivteile werden gar nicht gedruckt, helle Farben scheinen durch. Druckereien mit Weißdruck legen eine Ebene „White“ <b>unter</b> die Farben – das macht Vektorwerk automatisch, wenn das Profil Weißdruck kann. Ohne Weißdruck zeigt die Vorschau, wie durchscheinend der Sticker wird.</dd>
+      <dt id="h-cmyk">CMYK / Druckfarben</dt>
+      <dd>Bildschirme mischen Licht (RGB), Digitaldrucker mischen vier Farben (CMYK). Sehr leuchtende Bildschirmfarben – Neongrün, knalliges Blau, Pink – gibt es im Druck nicht, sie kommen stumpfer heraus. Vektorwerk markiert solche Farben und schlägt die nächste druckbare vor. Mit „Druckfarben“ über der Vorschau siehst du ungefähr das Druckergebnis. Das ist eine Näherung – für exakte Farben gibt es Pantone (Siebdruck) oder einen Andruck.</dd>
+      <dt id="h-freigabe">Freigabe-PDF</dt>
+      <dd>Eine A4-Seite für deinen Kunden: Vorschau, Maße, Material, Farben und Felder für Datum und Unterschrift. Der Kunde prüft und unterschreibt, bevor gedruckt wird – so gibt es hinterher keine Diskussion über Größe oder Schreibweise.</dd>
       <dt id="h-beschnitt">Beschnitt</dt>
       <dd>Die Hintergrundfarbe läuft ein paar Millimeter über die Schnittlinie hinaus. Schneidet die Maschine minimal daneben, bleibt trotzdem kein weißer Blitzer am Rand. Üblich: 1–3 mm.</dd>
       <dt id="h-endformat">Endformat und Datenformat</dt>
@@ -757,7 +765,9 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
     <details><summary>Welche Datei schicke ich der Druckerei?</summary>
       <p>Das <b>PDF</b>. Beim Siebdruck freuen sich viele Druckereien zusätzlich über die <b>Siebdruck-Filme</b>. Bist du unsicher, frag nach dem gewünschten Format – PDF und EPS gehen fast immer.</p></details>
     <details><summary>Ich will Sticker drucken lassen – welche Datei?</summary>
-      <p>Am schnellsten mit dem <b>Sticker-Assistenten</b>. Oder in den Einstellungen <b>Sticker</b> wählen, Form und Größe (Breite × Höhe in mm) einstellen und das <b>PDF</b> herunterladen. Darin sind Druckbild, Beschnitt und die Schnittlinie „CutContour“ – das ist der Standard bei Sticker-Druckereien. Gib der Druckerei das <b>Endformat</b> an (steht unter „Export“ und im Dateinamen). Zum Selbstplotten zusätzlich „Schnittlinie SVG“ nehmen.</p></details>
+      <p>Am schnellsten mit dem <b>Sticker-Assistenten</b>. Oder in den Einstellungen <b>Sticker</b> wählen, Form und Größe (Breite × Höhe in mm) einstellen, unter <b>Druckerei</b> das passende Profil wählen und das <b>PDF</b> herunterladen. Darin sind Druckbild, Beschnitt und – wenn die Druckerei sie will – die Schnittlinie. Gib der Druckerei das <b>Endformat</b> an (steht unter „Export“ und im Dateinamen). Zum Selbstplotten zusätzlich „Schnittlinie SVG“ nehmen.</p></details>
+    <details><summary>Wie bekomme ich meine Projekte auf ein neues Handy oder einen anderen PC?</summary>
+      <p>Unter <b>Öffnen</b> auf <b>Alle sichern</b> tippen – das ergibt eine ZIP-Datei (einzelne Projekte über das Pfeil-Symbol als .vektorwerk-Datei). Auf dem anderen Gerät unter <b>Öffnen → Sicherung öffnen …</b> diese Datei wählen. Wichtig in der Android-App: Projekte liegen nur in der App und sind beim Deinstallieren weg – vorher sichern.</p></details>
     <details><summary>Wie mache ich einen rechteckigen Sticker im Hoch- oder Querformat?</summary>
       <p>Unter Sticker die Form <b>Rechteck</b> (oder <b>Abgerundet</b> für runde Ecken) wählen. Eine Vorlage antippen oder Breite und Höhe in mm eintippen. Mit <b>Hochformat / Querformat</b> werden die Maße getauscht. Das Motiv wird automatisch so groß wie möglich eingepasst, mit dem eingestellten Sicherheitsabstand.</p></details>
     <details><summary>Wo finde ich die gespeicherten Dateien?</summary>

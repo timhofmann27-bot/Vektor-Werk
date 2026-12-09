@@ -1,0 +1,71 @@
+# PC-Pakete ohne Installation: AppImage (Linux) und Vektorwerk.exe (Windows).
+# Läuft bei jedem veröffentlichten Release und hängt die Pakete daran; manuell startbar zum Testen.
+name: PC-Pakete
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04   # ältere glibc -> das AppImage läuft auch auf älteren Systemen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Cairo installieren
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: AppImage bauen
+        run: packaging/build-appimage.sh
+      - name: Smoke-Test
+        run: APPIMAGE_EXTRACT_AND_RUN=1 packaging/smoke.sh dist/Vektorwerk-*-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vektorwerk-AppImage
+          path: dist/*.AppImage
+      - name: An das Release hängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.AppImage --clobber
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-cairo
+          update: false
+      - name: Bauen
+        env:
+          CAIRO_DLLS: ${{ steps.msys2.outputs.msys2-location }}\mingw64\bin
+        run: |
+          cd vektorwerk
+          uv run --with pyinstaller pyinstaller --noconfirm --clean --log-level WARN \
+            --distpath ../dist --workpath ../build/win ../packaging/vektorwerk.spec
+      - name: Smoke-Test
+        run: packaging/smoke.sh dist/Vektorwerk/Vektorwerk.exe
+      - name: Packen
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path vektorwerk/app/__init__.py -Pattern '__version__ = "(.*)"').Matches[0].Groups[1].Value
+          Compress-Archive -Path dist/Vektorwerk -DestinationPath "dist/Vektorwerk-Windows-$ver.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vektorwerk-Windows
+          path: dist/Vektorwerk-Windows-*.zip
+      - name: An das Release hängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/Vektorwerk-Windows-*.zip --clobber

@@ -21,3 +21,7 @@ android/build/
 android/app/build/
 android/local.properties
 .kotlin/
+
+# PC-Pakete (packaging/build-appimage.sh), Build-Ausgabe
+build/
+dist/
