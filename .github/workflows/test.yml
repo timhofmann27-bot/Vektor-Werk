@@ -26,11 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Unit-Tests
         working-directory: android
+        # Das Android-SDK ist auf ubuntu-latest vorinstalliert (ANDROID_HOME).
         run: ./gradlew --no-daemon :app:testDebugUnitTest
