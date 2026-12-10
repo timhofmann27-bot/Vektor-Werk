@@ -27,7 +27,9 @@ grep -q "Vektorwerk" "$T/index.html"
 case "$BIN" in *.exe) MCP=("$(dirname "$BIN")/Vektorwerk-MCP.exe") ;; *) MCP=("$BIN" --mcp) ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | timeout 120 "${MCP[@]}" > "$T/mcp.out"
-grep -q '"name":"sticker"' "$T/mcp.out"
+  | timeout 120 "${MCP[@]}" > "$T/mcp.out" 2> "$T/mcp.err" || echo "MCP-Programm beendet mit $?"
+if ! grep -q '"name":"sticker"' "$T/mcp.out"; then
+  echo "MCP-Ausgabe:"; head -c 2000 "$T/mcp.out"; echo; echo "MCP-Fehler:"; tail -40 "$T/mcp.err"; exit 1
+fi
 echo "MCP OK"
 echo "Smoke-Test OK"
