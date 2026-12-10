@@ -122,7 +122,7 @@ Mit `kunde`, `auftrag`, `stueckzahl` oder `notiz` entsteht zusätzlich ein Freig
 claude mcp add vektorwerk -- uv run --directory /pfad/zu/vektorwerk python -m app.mcp_server
 ```
 
-Mit den PC-Paketen geht es ohne Python: `Vektorwerk-1.3.0-x86_64.AppImage --mcp` (Linux) bzw. `Vektorwerk-MCP.exe` aus dem Windows-ZIP. Für Claude Desktop trägt man dasselbe Programm in `claude_desktop_config.json` unter `mcpServers` ein.
+Mit den PC-Paketen geht es ohne Python: `Vektorwerk-1.3.0-x86_64.AppImage --mcp` (Linux) bzw. `Vektorwerk-MCP.exe` aus dem Windows-ZIP. Für Claude Desktop trägt man dasselbe Programm in `claude_desktop_config.json` unter `mcpServers` ein. Ist AppImageLauncher installiert, fängt er den Start ab und fragt per Fenster nach – dann beim Eintrag `APPIMAGELAUNCHER_DISABLE=1` als Umgebungsvariable setzen (`claude mcp add -e APPIMAGELAUNCHER_DISABLE=1 …`).
 
 **Auf dem Server** (Streamable HTTP unter `/mcp`): `VEKTORWERK_MCP_TOKEN` (mindestens 24 Zeichen, z. B. `openssl rand -hex 32`) und `VEKTORWERK_PUBLIC_URL` (z. B. `https://vektor.example.org`) setzen. Zugang nur mit `Authorization: Bearer <Token>`. Bilder kommen als `bild_base64` oder als https-Adresse (nur öffentliche Server, höchstens 20 MB). Die Ergebnisse gibt es als Download-Links, die 24 Stunden gelten.
 
