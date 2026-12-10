@@ -28,13 +28,14 @@ else:
 
 datas = [(os.path.join(ROOT, "app", "static"), os.path.join("app", "static"))]
 datas += collect_data_files("cairosvg") + collect_data_files("cairocffi")
-for pkg in ("cairosvg", "cairocffi", "fastapi", "pydantic", "uvicorn", "starlette", "python-multipart"):
+for pkg in ("cairosvg", "cairocffi", "fastapi", "pydantic", "uvicorn", "starlette", "python-multipart", "mcp"):
     try:
         datas += copy_metadata(pkg)
     except Exception:
         pass
 
-hiddenimports = ["app", "app.main", "app.engine", "app.export", "app.pdfvec"]
+hiddenimports = ["app", "app.main", "app.engine", "app.export", "app.pdfvec", "app.product", "app.mcp_server"]
+hiddenimports += collect_submodules("mcp", filter=lambda n: not n.startswith(("mcp.cli", "mcp.os")))
 hiddenimports += collect_submodules("uvicorn") + ["multipart", "python_multipart"]
 
 a = Analysis(  # noqa: F821
@@ -57,4 +58,15 @@ exe = EXE(  # noqa: F821
     icon=LOGO if sys.platform == "win32" else None,
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="Vektorwerk", upx=False)  # noqa: F821
+# Zweites Programm mit Konsole für den MCP-Server über stdio (Vektorwerk.exe hat unter Windows keine Konsole)
+exe_mcp = EXE(  # noqa: F821
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Vektorwerk-MCP",
+    console=True,
+    icon=LOGO if sys.platform == "win32" else None,
+    upx=False,
+)
+coll = COLLECT(exe, exe_mcp, a.binaries, a.datas, name="Vektorwerk", upx=False)  # noqa: F821

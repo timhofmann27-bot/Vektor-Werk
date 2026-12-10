@@ -11,10 +11,10 @@ import os
 import secrets
 import json
 import re
-import threading
 import time
 import unicodedata
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
 
@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
-from .engine import PRESETS, Options, vectorize
+from .engine import PRESETS, WORK as _WORK, Options, vectorize
 from .export import PROOF_SUFFIX, SUFFIX, build_zip, convert, png_dpi, proof_pdf, safe_name
 
 STATIC = Path(__file__).parent / "static"
@@ -33,7 +33,28 @@ MAX_PROJECT = 300 * 1024 * 1024
 MAX_UPLOAD = 40 * 1024 * 1024
 MAX_SVG = 60 * 1024 * 1024
 
-app = FastAPI(title="Vektorwerk")
+# MCP-Server für Claude & Co. unter /mcp – nur aktiv mit VEKTORWERK_MCP_TOKEN (Zugang per Bearer-Token).
+# Ausgaben gibt es als Download-Link unter /mcp-dateien/…, 24 Stunden gültig. Basis der Links: VEKTORWERK_PUBLIC_URL.
+_MCP_TOKEN = os.environ.get("VEKTORWERK_MCP_TOKEN", "").strip()
+_mcp_app = _mcp = None
+if _MCP_TOKEN:
+    if len(_MCP_TOKEN) < 24:
+        raise SystemExit("VEKTORWERK_MCP_TOKEN ist zu kurz (mindestens 24 Zeichen).")
+    from .mcp_server import http_app
+
+    _mcp_app, _mcp = http_app(_MCP_TOKEN, os.environ.get("VEKTORWERK_PUBLIC_URL", ""))
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    if _mcp is None:
+        yield
+        return
+    async with _mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Vektorwerk", lifespan=_lifespan)
 
 # Optionaler Passwortschutz zum Teilen (z. B. per Tailscale Funnel):
 # VEKTORWERK_PASSWORD gesetzt -> Browser fragt nach Benutzer/Passwort (Benutzername egal).
@@ -48,7 +69,8 @@ _VISITOR_QUOTA = int(os.environ.get("VEKTORWERK_VISITOR_QUOTA_MB", "500")) * 102
 
 @app.middleware("http")
 async def _auth(request: Request, call_next):
-    if _PASSWORD:
+    # /mcp prüft sein eigenes Token, Download-Links sind zufällig und kurzlebig
+    if _PASSWORD and not (_mcp_app and request.url.path.startswith(("/mcp", "/mcp-dateien/"))):
         ok = False
         h = request.headers.get("authorization", "")
         if h.lower().startswith("basic "):
@@ -74,7 +96,6 @@ async def _auth(request: Request, call_next):
                             request.headers.get("x-forwarded-proto") == "https",
                             samesite="lax")
     return response
-_WORK = threading.Lock()
 
 
 @app.get("/")
@@ -420,4 +441,16 @@ def delete_project(pid: str, request: Request) -> dict:
     return {"ok": True}
 
 
+@app.get("/mcp-dateien/{tok}/{name}")
+def mcp_file(tok: str, name: str) -> FileResponse:
+    from .mcp_server import served_file
+
+    p = served_file(tok, name) if _mcp_app else None
+    if p is None:
+        raise HTTPException(404, "Link abgelaufen oder unbekannt.")
+    return FileResponse(p, headers={"Content-Disposition": _disposition(name), "Cache-Control": "private, no-store"})
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+if _mcp_app:
+    app.mount("/", _mcp_app)  # bedient nur /mcp; alles andere beantworten die Routen oben

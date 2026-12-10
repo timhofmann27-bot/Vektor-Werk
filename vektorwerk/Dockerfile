@@ -7,7 +7,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends libcairo2 libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.3 /uv /usr/local/bin/uv
 
 RUN useradd -m -u 1000 user
 WORKDIR /app

@@ -4,7 +4,8 @@ Startet den Server im Hintergrund, öffnet den Browser und beendet sich von selb
 mehr offen ist (die Seite sendet alle 20 s einen Herzschlag an /api/ping).
 Ein zweiter Start öffnet nur ein neues Browserfenster zur schon laufenden Instanz.
 
-Optionen: --no-browser (kein Browser, kein automatisches Beenden – für Tests), --port N
+Optionen: --no-browser (kein Browser, kein automatisches Beenden – für Tests), --port N,
+          --mcp (MCP-Server über stdio für Claude & Co.; unter Windows dafür Vektorwerk-MCP.exe nehmen)
 """
 
 from __future__ import annotations
@@ -66,6 +67,14 @@ def _setup_cairo() -> None:
 
 def main() -> None:
     args = sys.argv[1:]
+    exe = os.path.basename(sys.executable).lower() if getattr(sys, "frozen", False) else ""
+    if "--mcp" in args or "mcp" in exe:
+        # stdout gehört dem MCP-Protokoll: hier nichts ausgeben
+        _setup_cairo()
+        from app.mcp_server import main as mcp_main
+
+        mcp_main()
+        return
     no_browser = "--no-browser" in args
     port = DEFAULT_PORT
     if "--port" in args:

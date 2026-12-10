@@ -23,4 +23,11 @@ head -c 4 "$T/proof.pdf" | grep -q '%PDF'
 head -c 8 "$T/out.png" | grep -q 'PNG'
 curl -sf "$URL/" -o "$T/index.html"
 grep -q "Vektorwerk" "$T/index.html"
+# MCP über stdio: Windows hat dafür Vektorwerk-MCP.exe (mit Konsole), sonst dasselbe Programm mit --mcp
+case "$BIN" in *.exe) MCP=("$(dirname "$BIN")/Vektorwerk-MCP.exe") ;; *) MCP=("$BIN" --mcp) ;; esac
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | timeout 120 "${MCP[@]}" > "$T/mcp.out"
+grep -q '"name":"sticker"' "$T/mcp.out"
+echo "MCP OK"
 echo "Smoke-Test OK"

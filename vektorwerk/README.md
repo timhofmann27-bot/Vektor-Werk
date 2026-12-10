@@ -97,9 +97,38 @@ Damit auch iPhone-, Mac- oder Windows-Nutzer Vektorwerk im Browser verwenden kö
 ```bash
 docker build -t vektorwerk vektorwerk/
 docker run -d -p 127.0.0.1:8030:7860 -e VEKTORWERK_PER_VISITOR=1 -v ./projekte:/tmp/projekte vektorwerk
+# optional MCP für Claude: -e VEKTORWERK_MCP_TOKEN=… -e VEKTORWERK_PUBLIC_URL=https://…
 ```
 
 Davor gehört ein Reverse-Proxy mit HTTPS (z. B. Caddy). Für einen öffentlichen Server `VEKTORWERK_PER_VISITOR=1` setzen: Jeder Browser bekommt per Cookie einen eigenen Projektordner (max. 500 MB, `VEKTORWERK_VISITOR_QUOTA_MB`), niemand sieht fremde Projekte. Optional schützt `VEKTORWERK_PASSWORD` den ganzen Server mit einem Passwort (Benutzername egal).
+
+## Vektorwerk mit Claude nutzen (MCP)
+
+Vektorwerk bringt einen MCP-Server mit. Damit kann Claude (Claude Code, Claude Desktop oder ein anderer MCP-Client) die Druckdateien direkt erzeugen, etwa: „Mach aus logo.png einen Kontur-Sticker, 8 cm breit, für WIRmachenDRUCK“.
+
+| Werkzeug | Was es macht |
+|---|---|
+| `verfahren`, `druckereien` | listen die Voreinstellungen und die Druckerei-Profile |
+| `vektorisieren` | Bild → SVG mit einer Ebene je Farbe, Farben mit Pantone-Vorschlag, Druck-Check |
+| `textil_dateien` | T-Shirt/Textil: PDF, SVG, EPS, PNG 300 dpi, Siebdruck-Filme; Unterleger bei dunklem Textil |
+| `sticker` | Druck-PDF mit Schnittlinie, Beschnitt und Weißdruck passend zur Druckerei, dazu eine Prüfliste |
+| `aufnaeher`, `button` | Aufnäher mit Rand bzw. Button-Vorlage mit Umschlag |
+
+Mit `kunde`, `auftrag`, `stueckzahl` oder `notiz` entsteht zusätzlich ein Freigabe-PDF. Sticker, Aufnäher und Buttons rechnet der Server genau wie die Oberfläche (`app/product.py`, ein Test vergleicht beide).
+
+**Lokal** (Eingabe: Dateipfad, Ausgabe: Ordner „Vektorwerk“ neben dem Bild oder `ausgabe_ordner`):
+
+```bash
+claude mcp add vektorwerk -- uv run --directory /pfad/zu/vektorwerk python -m app.mcp_server
+```
+
+Mit den PC-Paketen geht es ohne Python: `Vektorwerk-1.3.0-x86_64.AppImage --mcp` (Linux) bzw. `Vektorwerk-MCP.exe` aus dem Windows-ZIP. Für Claude Desktop trägt man dasselbe Programm in `claude_desktop_config.json` unter `mcpServers` ein.
+
+**Auf dem Server** (Streamable HTTP unter `/mcp`): `VEKTORWERK_MCP_TOKEN` (mindestens 24 Zeichen, z. B. `openssl rand -hex 32`) und `VEKTORWERK_PUBLIC_URL` (z. B. `https://vektor.example.org`) setzen. Zugang nur mit `Authorization: Bearer <Token>`. Bilder kommen als `bild_base64` oder als https-Adresse (nur öffentliche Server, höchstens 20 MB). Die Ergebnisse gibt es als Download-Links, die 24 Stunden gelten.
+
+```bash
+claude mcp add --transport http vektorwerk https://vektor.example.org/mcp --header "Authorization: Bearer <Token>"
+```
 
 ## Android-App
 

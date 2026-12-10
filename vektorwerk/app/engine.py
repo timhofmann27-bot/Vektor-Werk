@@ -73,6 +73,9 @@ PRESETS: dict[str, dict] = {
     },
 }
 
+# vtracer/OpenCV parallel in mehreren Threads -> Absturz (Segfault) beobachtet: Rechenarbeit nur nacheinander
+WORK = threading.Lock()
+
 WORK_LONG_SIDE = 2000  # Arbeitsauflösung in px (lange Seite)
 
 
