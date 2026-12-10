@@ -24,8 +24,8 @@ android {
         applicationId = "de.vektorwerk.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
         ndk {
             // Moderne Handys; hält die APK klein (OpenCV bringt pro Architektur ~10 MB mit)
             abiFilters += (findProperty("vektorwerk.abis") as String? ?: "arm64-v8a").split(",")

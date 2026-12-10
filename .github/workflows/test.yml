@@ -1,0 +1,36 @@
+# Tests bei jeder Änderung: Python (Server/PC-Paket) und Android-Unit-Tests.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Cairo installieren
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: pytest
+        working-directory: vektorwerk
+        run: uv run --frozen pytest -q
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Unit-Tests
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest

@@ -13,16 +13,19 @@ import json
 import re
 import threading
 import time
+import unicodedata
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .engine import PRESETS, Options, vectorize
-from .export import PROOF_SUFFIX, SUFFIX, build_zip, convert, proof_pdf, safe_name
+from .export import PROOF_SUFFIX, SUFFIX, build_zip, convert, png_dpi, proof_pdf, safe_name
 
 STATIC = Path(__file__).parent / "static"
 PROJECTS = Path(os.environ.get("VEKTORWERK_PROJECTS") or Path(__file__).resolve().parent.parent / "projekte")
@@ -172,6 +175,8 @@ def api_vectorize(
         "warnings": r.warnings,
         "palette": r.palette,
         "check": r.check,
+        "motif_frac": r.motif_frac,
+        "motif_hfrac": r.motif_hfrac,
         "check_png": ("data:image/png;base64," + base64.b64encode(r.check_png).decode()) if r.check_png else None,
         "layers": [
             {"hex": l.hex, "share": float(l.share), "paths": len(l.paths), "nodes": l.nodes,
@@ -181,14 +186,35 @@ def api_vectorize(
     })
 
 
-@app.post("/api/export")
-def api_export(svg: str = Form(...), fmt: str = Form(...), name: str = Form("motiv"),
-               width_cm: float = Form(28.0), meta: str = Form("")) -> Response:
-    if len(svg) > MAX_SVG:
-        raise HTTPException(413, "SVG zu groß.")
-    if fmt not in SUFFIX and fmt != "proof":
-        raise HTTPException(400, "Unbekanntes Format.")
-    base = safe_name(name)
+MAX_ZIP_ITEMS = 50
+
+
+_TRANSLIT = str.maketrans({"ı": "i", "ł": "l", "Ł": "L", "ß": "ss", "đ": "d", "Đ": "D", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe"})
+
+
+def _disposition(fname: str) -> str:
+    """Content-Disposition, die auch Namen wie „Yıldız Döner“ übersteht: Header sind nur Latin-1,
+    daher ASCII-Ersatz in filename und der echte Name als filename* (RFC 5987)."""
+    ascii_name = unicodedata.normalize("NFKD", fname.translate(_TRANSLIT)).encode("ascii", "ignore").decode("ascii")
+    ascii_name = re.sub(r'["\\\r\n]', "_", ascii_name).strip() or "datei"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(fname, safe='')}"
+
+
+async def _form(request: Request) -> dict[str, str]:
+    """Formular selbst lesen: Starlette begrenzt Textfelder sonst auf 1 MB, große Motive brächen ab."""
+    try:
+        form = await request.form(max_files=0, max_fields=20, max_part_size=MAX_SVG * 2)
+    except Exception as e:
+        raise HTTPException(413 if "size" in str(e).lower() else 400, "Anfrage zu groß oder ungültig.") from e
+    out = {}
+    for k, v in form.items():
+        if not isinstance(v, str):
+            raise HTTPException(400, "Unerwartete Datei in der Anfrage.")
+        out[k] = v
+    return out
+
+
+def _export_sync(svg: str, fmt: str, base: str, width_cm: float, meta: str) -> Response:
     if fmt == "proof":  # Freigabe-PDF für Kunden: Daten und Farben berechnet die Oberfläche
         try:
             m = json.loads(meta or "{}")
@@ -200,36 +226,61 @@ def api_export(svg: str = Form(...), fmt: str = Form(...), name: str = Form("mot
                 body = proof_pdf(svg, m, base)
         except Exception as e:
             raise HTTPException(500, f"Export fehlgeschlagen: {e}") from e
-        return Response(body, media_type="application/pdf",
-                        headers={"Content-Disposition": f'attachment; filename="{base}{PROOF_SUFFIX}"'})
+        return Response(body, media_type="application/pdf", headers={"Content-Disposition": _disposition(base + PROOF_SUFFIX)})
     try:
         with _WORK:
-            body, mime = convert(svg, fmt, max(1.0, min(float(width_cm), 200.0)), base)
+            body, mime = convert(svg, fmt, max(1.0, min(width_cm, 200.0)), base)
     except Exception as e:
         raise HTTPException(500, f"Export fehlgeschlagen: {e}") from e
-    return Response(body, media_type=mime,
-                    headers={"Content-Disposition": f'attachment; filename="{base}{SUFFIX[fmt]}"'})
+    headers = {"Content-Disposition": _disposition(base + SUFFIX[fmt])}
+    if fmt == "png":
+        headers["X-Vektorwerk-Dpi"] = str(png_dpi(body))
+    return Response(body, media_type=mime, headers=headers)
 
 
-@app.post("/api/zip")
-def api_zip(items: str = Form(...), formats: str = Form(...)) -> Response:
-    if len(items) > MAX_SVG * 2:
-        raise HTTPException(413, "Zu viele Daten.")
+@app.post("/api/export")
+async def api_export(request: Request) -> Response:
+    f = await _form(request)
+    svg, fmt = f.get("svg"), f.get("fmt", "")
+    if not svg:
+        raise HTTPException(400, "SVG fehlt.")
+    if len(svg) > MAX_SVG:
+        raise HTTPException(413, "SVG zu groß.")
+    if fmt not in SUFFIX and fmt != "proof":
+        raise HTTPException(400, "Unbekanntes Format.")
     try:
-        its = json.loads(items)
-        fmts = [f for f in json.loads(formats) if f in SUFFIX]
-        assert isinstance(its, list) and its and fmts
-        for it in its:
-            assert isinstance(it, dict) and isinstance(it.get("svg"), str)
-    except Exception as e:
-        raise HTTPException(400, "Ungültige Anfrage.") from e
+        width = float(f.get("width_cm") or 28.0)
+    except ValueError as e:
+        raise HTTPException(400, "Ungültige Breite.") from e
+    return await run_in_threadpool(_export_sync, svg, fmt, safe_name(f.get("name") or "motiv"), width, f.get("meta", ""))
+
+
+def _zip_sync(its: list, fmts: list) -> Response:
     try:
         with _WORK:
             body = build_zip(its, fmts)
     except Exception as e:
         raise HTTPException(500, f"ZIP fehlgeschlagen: {e}") from e
-    return Response(body, media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="Vektorwerk-Motive.zip"'})
+    return Response(body, media_type="application/zip", headers={"Content-Disposition": _disposition("Vektorwerk-Motive.zip")})
+
+
+@app.post("/api/zip")
+async def api_zip(request: Request) -> Response:
+    f = await _form(request)
+    items, formats = f.get("items", ""), f.get("formats", "")
+    if len(items) > MAX_SVG * 2:
+        raise HTTPException(413, "Zu viele Daten.")
+    try:
+        its = json.loads(items)
+        fmts = [x for x in json.loads(formats) if x in SUFFIX]
+        assert isinstance(its, list) and its and fmts
+        for it in its:
+            assert isinstance(it, dict) and isinstance(it.get("svg"), str)
+    except Exception as e:
+        raise HTTPException(400, "Ungültige Anfrage.") from e
+    if len(its) > MAX_ZIP_ITEMS:
+        raise HTTPException(413, f"Höchstens {MAX_ZIP_ITEMS} Motive pro ZIP.")
+    return await run_in_threadpool(_zip_sync, its, fmts)
 
 
 # ---------------------------------------------------------------- Projekte
@@ -319,7 +370,7 @@ def backup_projects(request: Request) -> Response:
             z.write(f, f"{n}.vektorwerk")
     stamp = time.strftime("%Y-%m-%d")
     return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="Vektorwerk-Sicherung-{stamp}.zip"'})
+                    headers={"Content-Disposition": _disposition(f"Vektorwerk-Sicherung-{stamp}.zip")})
 
 
 def _new_id(name: str) -> str:

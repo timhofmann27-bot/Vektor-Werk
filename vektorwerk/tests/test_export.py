@@ -1,0 +1,145 @@
+"""Tests für Export und Druckdateien (Server und PC-Paket)."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import zipfile
+import zlib
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import pdfvec
+from app.engine import Options, vectorize
+from app.export import convert, png_dpi
+from app.main import app
+
+# Produkt-SVG wie es die Oberfläche für einen Sticker auf Klarfolie mit Weißdruck erzeugt:
+# 111 × 111 mm Datenformat, 105 × 105 mm Endformat, Weiß vor den Farben, Schnittlinie zuletzt.
+STICKER = """<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="111.00mm" height="111.00mm" viewBox="0 0 111 111" data-trim="3 3 105 105">
+<g id="White" inkscape:groupmode="layer" inkscape:label="RDG_WHITE" data-color="#FFFFFF" data-role="white" data-spot="RDG_WHITE" fill="#FFFFFF" fill-rule="evenodd"><path d="M20 20H90V90H20Z"/></g>
+<g id="farbe-1" data-color="#E63946" data-role="color" fill="#E63946" fill-rule="evenodd"><path d="M20 20H90V90H20Z"/></g>
+<g id="CutContour" inkscape:groupmode="layer" inkscape:label="{cut}" data-color="#FF00FF" data-role="cut" data-spot="{cut}" fill="none" stroke="#FF00FF" stroke-width="0.1"><path d="M3 3H108V108H3Z"/></g>
+</svg>"""
+
+
+def sticker(cut: str = "CutContour") -> str:
+    return STICKER.replace("{cut}", cut)
+
+
+def content(pdf: bytes) -> str:
+    m = re.search(rb"stream\n(.*?)\nendstream", pdf, re.S)
+    assert m
+    return zlib.decompress(m.group(1)).decode("ascii")
+
+
+def boxes(pdf: bytes) -> dict[str, list[float]]:
+    return {k: [float(v) * 25.4 / 72 for v in re.search(rf"/{k} \[([^\]]+)\]".encode(), pdf).group(1).split()]
+            for k in ("MediaBox", "TrimBox")}
+
+
+def test_spot_names_and_boxes():
+    pdf = pdfvec.svg_to_pdf(sticker("cutkontur"))
+    assert re.findall(rb"/Separation /(\w+)", pdf) == [b"RDG_WHITE", b"cutkontur"]
+    b = boxes(pdf)
+    assert [round(v, 2) for v in b["MediaBox"]] == [0, 0, 111, 111]
+    assert [round(v, 2) for v in b["TrimBox"]] == [3, 3, 108, 108]
+
+
+def test_white_after_colors():
+    """Weiß muss nach den (nicht überdruckenden) Farbflächen kommen, sonst spart der RIP es aus."""
+    c = content(pdfvec.svg_to_pdf(sticker()))
+    assert c.index(" rg") < c.index(" cs 1 scn") < c.index(" CS 1 SCN")
+
+
+def test_matrix_precision():
+    """0,283 statt 0,28346 machte das Druckbild 0,2 mm zu klein."""
+    c = content(pdfvec.svg_to_pdf(sticker()))
+    assert c.startswith("q 2.834646 0 0 -2.834646")
+
+
+def test_eps_has_separations():
+    eps = pdfvec.svg_to_eps(sticker("cutkontur"))
+    assert eps.startswith(b"%!PS-Adobe-3.0 EPSF-3.0")
+    assert b"%%CMYKCustomColor: 0 1 0 0 (cutkontur)" in eps
+    assert b"[/Separation (RDG_WHITE) cvn /DeviceCMYK" in eps
+    assert eps.index(b"setrgbcolor") < eps.index(b"(RDG_WHITE) cvn /DeviceCMYK")
+    body, mime = convert(sticker(), "eps", 11.1)
+    assert mime == "application/postscript" and b"/Separation" in body
+
+
+def test_png_dpi():
+    body, _ = convert(sticker(), "png", 11.1)
+    assert png_dpi(body) == 300
+    with Image.open(io.BytesIO(body)) as im:
+        assert im.size == (1311, 1311)
+
+
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+def test_png_dpi_capped_for_huge_print():
+    body, _ = convert(sticker(), "png", 150.0)  # 150 cm wären 17717 px -> auf 12000 begrenzt
+    with Image.open(io.BytesIO(body)) as im:
+        assert max(im.size) == 12000
+    assert png_dpi(body) == round(12000 / (150 / 2.54))
+
+
+@pytest.fixture(scope="module")
+def client():
+    return TestClient(app)
+
+
+def test_export_large_svg(client):
+    """Starlette begrenzt Textfelder auf 1 MB – große Motive brachen mit 400 ab."""
+    big = sticker().replace("</svg>", "<!--" + "x" * 2_000_000 + "--></svg>")
+    r = client.post("/api/export", data={"svg": big, "fmt": "pdf", "name": "gross", "width_cm": "11.1"})
+    assert r.status_code == 200, r.text
+    assert r.content.startswith(b"%PDF")
+
+
+def test_export_unicode_name(client):
+    r = client.post("/api/export", data={"svg": sticker(), "fmt": "pdf", "name": "Yıldız Döner", "width_cm": "11.1"})
+    assert r.status_code == 200, r.text
+    cd = r.headers["content-disposition"]
+    assert 'filename="Yildiz Doner.pdf"' in cd and "filename*=UTF-8''Y%C4%B1ld%C4%B1z%20D%C3%B6ner.pdf" in cd
+
+
+def test_export_png_header(client):
+    r = client.post("/api/export", data={"svg": sticker(), "fmt": "png", "name": "a", "width_cm": "11.1"})
+    assert r.status_code == 200 and r.headers["x-vektorwerk-dpi"] == "300"
+
+
+def test_zip_films_only_textile(client):
+    items = [{"name": "Shirt", "svg": sticker(), "width_cm": 11.1, "textil": True},
+             {"name": "Sticker", "svg": sticker(), "width_cm": 11.1, "textil": False}]
+    r = client.post("/api/zip", data={"items": json.dumps(items), "formats": json.dumps(["pdf", "films"])})
+    assert r.status_code == 200, r.text
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert "Shirt/Shirt_Filme.pdf" in names and "Sticker/Sticker_Filme.pdf" not in names
+
+
+def test_zip_limit(client):
+    items = [{"name": f"m{i}", "svg": sticker(), "width_cm": 11.1} for i in range(51)]
+    r = client.post("/api/zip", data={"items": json.dumps(items), "formats": json.dumps(["svg"])})
+    assert r.status_code == 413
+
+
+def _png_with_margin() -> bytes:
+    """Rotes Quadrat 100 px mittig in 400 px weißem Bild."""
+    a = np.full((400, 400, 3), 255, np.uint8)
+    a[150:250, 150:250] = (220, 30, 40)
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_print_width_is_motif_width():
+    """Die Druckbreite gilt für das Motiv, nicht für das ganze Bild samt Rand."""
+    r = vectorize(_png_with_margin(), Options(preset="siebdruck", width_cm=10.0, background="outside"))
+    assert 0.2 < r.motif_frac < 0.3
+    svg_w = float(re.search(r'width="([\d.]+)cm"', r.svg).group(1))
+    assert abs(svg_w * r.motif_frac - 10.0) < 0.05

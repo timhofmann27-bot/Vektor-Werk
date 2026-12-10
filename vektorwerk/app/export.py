@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import io
 import re
+import warnings
 import zipfile
 import xml.etree.ElementTree as ET
 from datetime import date
 from xml.sax.saxutils import escape
 
 import cairosvg
+from PIL import Image, PngImagePlugin
 from pypdf import PdfReader, PdfWriter
 
 from . import pdfvec
@@ -47,6 +49,51 @@ def to_pdf(svg: str, name: str = "motiv") -> bytes:
         except (pdfvec.Unsupported, ET.ParseError, ValueError):
             pass
     return cairosvg.svg2pdf(bytestring=svg.encode("utf-8"))
+
+
+def to_eps(svg: str, name: str = "motiv") -> bytes:
+    """EPS; bei Produkten mit Schnittlinie/Weißdruck mit echten Sonderfarben (cairosvg kennt keine)."""
+    if pdfvec.has_spot(svg):
+        try:
+            return pdfvec.svg_to_eps(svg, name)
+        except (pdfvec.Unsupported, ET.ParseError, ValueError):
+            pass
+    return cairosvg.svg2eps(bytestring=svg.encode("utf-8"))
+
+
+PNG_DPI = 300
+PNG_MAX_PX = 12000
+_VB = re.compile(r'viewBox="\s*[-\d.eE]+[\s,]+[-\d.eE]+[\s,]+([\d.eE]+)[\s,]+([\d.eE]+)')
+
+
+def to_png(svg: str, width_cm: float) -> bytes:
+    """PNG in Druckbreite mit 300 dpi (bei sehr großen Motiven weniger), transparent, mit dpi-Angabe (pHYs)
+    und sRGB-Kennung – sonst öffnen Photoshop und DTF-Software es mit 72/96 dpi in falscher Größe."""
+    clean = strip_cut(svg)
+    m = _VB.search(clean)
+    aspect = float(m.group(2)) / float(m.group(1)) if m and float(m.group(1)) > 0 else 1.0
+    pw = width_cm / 2.54 * PNG_DPI
+    k = min(1.0, PNG_MAX_PX / max(pw, pw * aspect))
+    out_w = max(1, int(round(pw * k)))
+    raw = cairosvg.svg2png(bytestring=clean.encode("utf-8"), output_width=out_w)
+    dpi = out_w / (width_cm / 2.54)
+    info = PngImagePlugin.PngInfo()
+    info.add(b"sRGB", b"\x00")
+    buf = io.BytesIO()
+    with warnings.catch_warnings():  # eigenes PNG bis 12000 × 12000 px, keine „Dekompressionsbombe“
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        with Image.open(io.BytesIO(raw)) as im:
+            im.save(buf, "PNG", dpi=(dpi, dpi), pnginfo=info, compress_level=6)
+    return buf.getvalue()
+
+
+def png_dpi(body: bytes) -> int:
+    """dpi aus dem pHYs-Block eines PNG (0, wenn keiner da ist)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        with Image.open(io.BytesIO(body)) as im:
+            d = im.info.get("dpi")
+    return int(round(d[0])) if d else 0
 
 
 def _paths(g) -> str:
@@ -284,10 +331,9 @@ def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv") -> tuple[b
     if fmt == "pdf":
         return to_pdf(svg, name), "application/pdf"
     if fmt == "eps":
-        return cairosvg.svg2eps(bytestring=raw), "application/postscript"
-    if fmt == "png":  # 300 dpi in Druckbreite, transparent
-        px = int(round(width_cm / 2.54 * 300))
-        return cairosvg.svg2png(bytestring=strip_cut(svg).encode("utf-8"), output_width=min(px, 12000)), "image/png"
+        return to_eps(svg, name), "application/postscript"
+    if fmt == "png":
+        return to_png(svg, width_cm), "image/png"
     if fmt == "films":
         return films_pdf(svg, name, width_cm), "application/pdf"
     raise ValueError("Unbekanntes Format.")
@@ -313,6 +359,8 @@ def build_zip(items: list[dict], formats: list[str]) -> bytes:
                 folder, k = f"{base}_{k}", k + 1
             used.add(folder)
             for fmt in formats:
+                if fmt == "films" and it.get("textil") is False:  # Filme nur für Shirt-Motive
+                    continue
                 body, _ = convert(it["svg"], fmt, float(it.get("width_cm", 28)), base)
                 z.writestr(f"{folder}/{base}{SUFFIX[fmt]}", body)
             cut = it.get("cut_svg")

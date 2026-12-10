@@ -12,10 +12,21 @@ import java.util.zip.Deflater
 object SpotPdf {
     private const val PT_PER_MM = 72.0 / 25.4
 
-    fun f(v: Double): String {
-        val s = String.format(Locale.ROOT, "%.3f", v).trimEnd('0').trimEnd('.')
+    fun f(v: Double, nd: Int = 3): String {
+        val s = String.format(Locale.ROOT, "%.${nd}f", v).trimEnd('0').trimEnd('.')
         return if (s == "-0" || s.isEmpty()) "0" else s
     }
+
+    /** Matrixwerte genauer: 0,283 statt 0,28346 wäre schon 0,2 mm Fehler auf 111 mm. */
+    fun m(v: Double) = f(v, 6)
+
+    /**
+     * Druckreihenfolge: Farbflächen, dann Weißdruck, zuletzt die Schnittlinie. Weiß und Schnitt überdrucken;
+     * stünde Weiß zuerst, würden die Farbflächen es im RIP aussparen und die Weiß-Separation bliebe leer.
+     */
+    fun ordered(doc: Exporter.Doc): List<Exporter.Group> =
+        doc.groups.filter { it.role != "white" && it.role != "cut" } + doc.groups.filter { it.role == "white" } +
+            doc.groups.filter { it.role == "cut" }
 
     fun pdfName(s: String): String = "/" + (s.ifEmpty { "Spot" }).map { c ->
         if ((c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c in "-_.+") c.toString()
@@ -44,8 +55,8 @@ object SpotPdf {
         val hPt = doc.vbH * s
         val spots = ArrayList<Pair<String, DoubleArray>>() // (Name, CMYK-Ersatzfarbe)
         val sb = StringBuilder()
-        sb.append("q ${f(s)} 0 0 ${f(-s)} ${f(-doc.vbX * s)} ${f(hPt + doc.vbY * s)} cm\n")
-        for (g in doc.groups) {
+        sb.append("q ${m(s)} 0 0 ${m(-s)} ${m(-doc.vbX * s)} ${m(hPt + doc.vbY * s)} cm\n")
+        for (g in ordered(doc)) {
             if (g.paths.isEmpty()) continue
             when (g.role) {
                 "cut" -> {
@@ -113,5 +124,61 @@ object SpotPdf {
         tail.append("trailer\n<< /Size ${objs.size + 1} /Root $catalog 0 R /Info $info 0 R >>\nstartxref\n$xref\n%%EOF\n")
         out.write(tail.toString().toByteArray(Charsets.ISO_8859_1))
         return out.toByteArray()
+    }
+
+    private fun psStr(s: String): String =
+        "(" + s.ifEmpty { "Spot" }.map { if (it.code < 256) it else '?' }.joinToString("")
+            .replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
+
+    private fun psOps(sb: StringBuilder, segs: List<Exporter.Seg>) {
+        for (s in segs) when (s.op) {
+            'M' -> sb.append(f(s.v[0])).append(' ').append(f(s.v[1])).append(" moveto\n")
+            'L' -> sb.append(f(s.v[0])).append(' ').append(f(s.v[1])).append(" lineto\n")
+            'C' -> { for (k in 0 until 6) sb.append(f(s.v[k])).append(' '); sb.append("curveto\n") }
+            'Z' -> sb.append("closepath\n")
+        }
+    }
+
+    /** EPS mit Separation-Farbräumen und Überdrucken – Gegenstück zu pdfvec.svg_to_eps. */
+    fun eps(doc: Exporter.Doc, widthCm: Double, title: String): ByteArray {
+        val wPt = widthCm * 10 * PT_PER_MM
+        val s = wPt / doc.vbW
+        val hPt = doc.vbH * s
+        val groups = ordered(doc).filter { it.paths.isNotEmpty() }
+        fun spotOf(g: Exporter.Group): Pair<String, DoubleArray>? = when (g.role) {
+            "cut" -> (g.spot ?: "CutContour") to doubleArrayOf(0.0, 1.0, 0.0, 0.0)
+            "white" -> (g.spot ?: "White") to doubleArrayOf(0.25, 0.0, 0.0, 0.0)
+            else -> null
+        }
+        val spots = groups.mapNotNull { spotOf(it) }.distinctBy { it.first }
+        val safeTitle = title.replace(Regex("[\r\n]"), " ").take(120).map { if (it.code < 256) it else '?' }.joinToString("")
+        val sb = StringBuilder()
+        sb.append("%!PS-Adobe-3.0 EPSF-3.0\n")
+        sb.append("%%BoundingBox: 0 0 ${Math.ceil(wPt).toInt()} ${Math.ceil(hPt).toInt()}\n")
+        sb.append("%%HiResBoundingBox: 0 0 ${f(wPt)} ${f(hPt)}\n%%Creator: Vektorwerk\n%%Title: $safeTitle\n%%LanguageLevel: 2\n")
+        if (spots.isNotEmpty()) {
+            sb.append("%%DocumentCustomColors: ").append(spots.joinToString(" ") { psStr(it.first) }).append('\n')
+            for ((n, alt) in spots) sb.append("%%CMYKCustomColor: ${alt.joinToString(" ") { f(it) }} ${psStr(n)}\n")
+        }
+        sb.append("%%EndComments\nsave\n[${m(s)} 0 0 ${m(-s)} ${m(-doc.vbX * s)} ${m(hPt + doc.vbY * s)}] concat\n")
+        for (g in groups) {
+            val sp = spotOf(g)
+            if (sp != null) {
+                val a = sp.second
+                sb.append("gsave [/Separation ${psStr(sp.first)} cvn /DeviceCMYK { dup ${f(a[0])} mul exch dup ${f(a[1])} mul exch dup ${f(a[2])} mul exch ${f(a[3])} mul }] setcolorspace 1 setcolor true setoverprint\n")
+                if (g.role == "cut") {
+                    val sw = if (g.strokeW > 0) g.strokeW else 0.25 / s
+                    sb.append("${f(sw)} setlinewidth 1 setlinejoin 1 setlinecap\n")
+                    for (p in g.paths) { sb.append("newpath\n"); psOps(sb, p); sb.append("stroke\n") }
+                } else for (p in g.paths) { sb.append("newpath\n"); psOps(sb, p); sb.append("eofill\n") }
+                sb.append("grestore\n")
+            } else {
+                val c = rgb(g.hex)
+                sb.append("${f(c[0])} ${f(c[1])} ${f(c[2])} setrgbcolor\n")
+                for (p in g.paths) { sb.append("newpath\n"); psOps(sb, p); sb.append("eofill\n") }
+            }
+        }
+        sb.append("restore\nshowpage\n%%EOF\n")
+        return sb.toString().toByteArray(Charsets.ISO_8859_1)
     }
 }

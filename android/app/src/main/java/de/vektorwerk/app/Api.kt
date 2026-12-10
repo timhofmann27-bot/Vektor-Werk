@@ -121,15 +121,25 @@ class Api(filesDir: File, private val version: String = "") {
             val meta = try { JSONObject(r.fields["meta"] ?: "{}") } catch (_: Exception) { throw HttpError(400, "Ungültige Angaben für die Freigabe.") }
             val body = try { Exporter.proof(svg, meta, base) } catch (e: Exception) { throw HttpError(500, "Export fehlgeschlagen: ${e.message}") }
             return Response(200, "application/pdf", bytes = body,
-                headers = mapOf("Content-Disposition" to "attachment; filename=\"${base}_Freigabe.pdf\""))
+                headers = mapOf("Content-Disposition" to disposition("${base}_Freigabe.pdf")))
         }
         if (fmt !in Exporter.SUFFIX) throw HttpError(400, "Unbekanntes Format.")
         val width = (dbl(r.fields["width_cm"]) ?: 28.0).coerceIn(1.0, 200.0)
         val body = try { Exporter.convert(svg, fmt, width, base) } catch (e: Exception) {
             throw HttpError(500, "Export fehlgeschlagen: ${e.message}")
         }
-        return Response(200, Exporter.MIME.getValue(fmt), bytes = body,
-            headers = mapOf("Content-Disposition" to "attachment; filename=\"$base${Exporter.SUFFIX[fmt]}\""))
+        val headers = mutableMapOf("Content-Disposition" to disposition("$base${Exporter.SUFFIX[fmt]}"))
+        if (fmt == "png") headers["X-Vektorwerk-Dpi"] = PngInfo.pngDpi(body).toString()
+        return Response(200, Exporter.MIME.getValue(fmt), bytes = body, headers = headers)
+    }
+
+    /** Header sind in JS nur Latin-1: ASCII-Ersatz plus echter Name als filename* (RFC 5987). */
+    private fun disposition(fname: String): String {
+        val tr = fname.map { mapOf('ı' to "i", 'ł' to "l", 'Ł' to "L", 'ß' to "ss", 'ø' to "o", 'Ø' to "O", 'æ' to "ae")[it] ?: it.toString() }.joinToString("")
+        val ascii = java.text.Normalizer.normalize(tr, java.text.Normalizer.Form.NFKD).filter { it.code in 32..126 && it != '"' && it != '\\' }
+            .trim().ifEmpty { "datei" }
+        val enc = java.net.URLEncoder.encode(fname, "UTF-8").replace("+", "%20")
+        return "attachment; filename=\"$ascii\"; filename*=UTF-8''$enc"
     }
 
     private fun zip(r: Request): Response {
@@ -140,6 +150,7 @@ class Api(filesDir: File, private val version: String = "") {
             formats = (0 until f.length()).map { f.getString(it) }.filter { it in Exporter.SUFFIX }
             require(items.length() > 0 && formats.isNotEmpty())
         } catch (_: Exception) { throw HttpError(400, "Ungültige Anfrage.") }
+        if (items.length() > 50) throw HttpError(413, "Höchstens 50 Motive pro ZIP.")
         val body = try { Exporter.zip(items, formats) } catch (e: Exception) { throw HttpError(500, "ZIP fehlgeschlagen: ${e.message}") }
         return Response(200, "application/zip", bytes = body,
             headers = mapOf("Content-Disposition" to "attachment; filename=\"Vektorwerk-Motive.zip\""))

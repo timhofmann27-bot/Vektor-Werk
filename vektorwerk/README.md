@@ -61,10 +61,10 @@ Linke Seitenleiste: Tabs **Motive** und **Einstellungen**. Rechte Seitenleiste: 
 
 Unter **Einstellungen → Produkt** wählst du, was gedruckt wird. Die Form, die Schnittlinie und der Rand werden in der Oberfläche berechnet. Deshalb liefern PC und Handy dieselben Dateien.
 
-- **T-Shirt & Textil:** wie bisher, mit Druckbreite, Shirt-Mockup und Siebdruck-Filmen.
+- **T-Shirt & Textil:** mit Druckbreite, Shirt-Mockup und Siebdruck-Filmen. Die Druckbreite gilt für das Motiv selbst, ein Rand im Kundenbild zählt nicht mit.
 - **Sticker:**
   - Formen: Kontur ums Motiv, Kreis, Rechteck oder abgerundet.
-  - Einstellbar sind der Abstand zur Schnittlinie, eine bedruckte Hintergrundfarbe oder transparente Folie und der Beschnitt (1–3 mm).
+  - Einstellbar sind die Druckerei (Profil), der Abstand zur Schnittlinie, eine bedruckte Hintergrundfarbe oder transparente Folie (mit Weißdruck, wenn die Druckerei ihn kann) und der Beschnitt. Der Beschnitt gilt auch bei Klarfolie, dort bleibt er leer.
 - **Aufnäher:**
   - Formen: Kontur, Kreis, Oval, Rechteck oder abgerundet.
   - Einstellbar sind die Stofffarbe sowie der gestickte Rand mit Breite und Farbe.
@@ -77,17 +77,16 @@ Unter **Einstellungen → Produkt** wählst du, was gedruckt wird. Die Form, die
 
 Die **Motivbreite** ist die Breite des sichtbaren Motivs. Die Endgröße kommt mit Abstand und Rand dazu. Farben, die der Hintergrund- oder Stofffarbe entsprechen, werden automatisch ausgespart.
 
-Jede Druckdatei (PDF/SVG/EPS) enthält die **Schnittlinie** als eigene Ebene `CutContour` in Magenta (0,1 mm). Im PNG und in den Filmen fehlt sie. Zusätzlich gibt es **Schnittlinie SVG/PDF** einzeln für Schneideplotter wie Cricut, Silhouette oder Summa. Die ZIP legt beide Schnittlinien-Dateien automatisch dazu.
+Schnittlinie und Weißdruck liegen in PDF und EPS als **echte Sonderfarben** (Separation) mit Überdrucken. Den Namen bestimmt das Druckerei-Profil: z. B. `CutContour`, `RDG_WHITE` (Roland) oder bei WIRmachenDRUCK `cutkontur` für Sticker in freier Form – bei festen Formen (Rechteck, Kreis, Oval) will WIRmachenDRUCK keine Linie in der Datei. Das PDF hat das Datenformat als Seite und das Endformat als TrimBox. Im PNG und in den Filmen fehlen Schnittlinie und Weiß. Zusätzlich gibt es **Schnittlinie SVG/PDF** einzeln für Schneideplotter wie Cricut, Silhouette oder Summa. Die ZIP legt beide Schnittlinien-Dateien automatisch dazu.
 
 Grenzen:
-- Die Schnittlinie ist eine RGB-Magenta-Linie mit dem Ebenennamen „CutContour“, keine echte Sonderfarbe (Spot Color). Die meisten Online-Druckereien erkennen sie so. Manche verlangen die Sonderfarbe, dann muss sie in Illustrator oder Affinity umgestellt werden.
 - Die Umschlag-Maße für Buttons sind Richtwerte und sollten mit dem Hersteller abgeglichen werden.
 
 ## Export
 
 - **PDF / EPS** für die Druckerei, in echter Druckgröße (cm)
 - **SVG** zum Weiterbearbeiten, jede Farbe als benannte Ebene
-- **PNG** mit 300 dpi, transparent
+- **PNG** mit 300 dpi (als Angabe in der Datei, damit Photoshop und DTF-Software die richtige Größe öffnen), transparent
 - **Siebdruck-Filme:** mehrseitiges PDF. Seite 1 ist eine farbige Übersicht mit Druckreihenfolge, danach folgt pro Farbe ein schwarzer Film mit Passkreuzen, Eckmarken und Beschriftung (Farbe/Pantone, Größe, Datum).
 - **ZIP:** alle Motive in den gewählten Formaten, ein Ordner pro Motiv
 

@@ -1,6 +1,6 @@
 [project]
 name = "vektorwerk"
-version = "1.2.0"
+version = "1.2.1"
 description = "Automatische Vektorisierung von Druckmotiven"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -14,3 +14,14 @@ dependencies = [
   "cairosvg>=2.7",
   "pypdf>=4.2",
 ]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:starlette.*", "ignore:Using `httpx`"]

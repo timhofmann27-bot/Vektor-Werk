@@ -81,7 +81,8 @@ object Engine {
     class Check(val minMm: Double, val issues: List<Issue>, val total: Int)
 
     class Result(val svg: String, val layers: List<Layer>, val width: Int, val height: Int, val background: String?,
-                 val warnings: List<String>, val palette: List<String>, val check: Check, val checkPng: ByteArray)
+                 val warnings: List<String>, val palette: List<String>, val check: Check, val checkPng: ByteArray,
+                 val motifFrac: Double = 1.0, val motifHFrac: Double = 1.0)
 
     // ------------------------------------------------------------ Farbhelfer
 
@@ -594,9 +595,12 @@ object Engine {
         }
         labels = smoothLabels(labels, k, res.smoothing * max(1.0, sqrt(pr.scale)), w, h)
 
-        val pxPerMm = w / (o.widthCm * 10.0)
-        val minMm = o.minLineMm ?: p.minLineMm
         val hidden = o.hidden.toSet()
+        // Die Druckbreite gilt für das Motiv, nicht für das ganze Bild (Rand, entfernter Hintergrund)
+        val (motifFrac, motifHFrac) = motifFrac(labels, hidden, w, h)
+        val imgCm = o.widthCm / motifFrac
+        val pxPerMm = w / (imgCm * 10.0)
+        val minMm = o.minLineMm ?: p.minLineMm
         if (o.fixThin) labels = thicken(labels, k, hidden, w, h, pxPerMm, minMm)
         val (check, checkPng) = printCheck(labels, k, hidden, w, h, pxPerMm, minMm, outHex)
 
@@ -633,7 +637,7 @@ object Engine {
         if (o.underbase) {
             val visible = BooleanArray(k) { areas[it] > 0 && it !in hidden }
             var mask = BooleanArray(n) { labels[it] >= 0 && visible[labels[it]] }
-            val r = (o.chokeMm / 10.0 / o.widthCm * w).roundToInt()
+            val r = (o.chokeMm / 10.0 / imgCm * w).roundToInt()
             if (r >= 1) {
                 val ker = ellipse(r); val m = u8(mask, w, h); val e = Mat(); Imgproc.erode(m, e, ker)
                 mask = bools(e); listOf(ker, m, e).forEach { it.release() }
@@ -647,7 +651,24 @@ object Engine {
         val totalNodes = layers.sumOf { it.nodes }
         if (totalNodes > 60_000) warnings.add("Sehr viele Ankerpunkte (${"%,d".format(java.util.Locale.GERMANY, totalNodes)}). Glättung oder Fleckenfilter erhöhen.")
 
-        return Result(buildSvg(layers, w, h, o.widthCm), layers, w, h, pr.bgHex, warnings, outHex, check, checkPng)
+        return Result(buildSvg(layers, w, h, imgCm), layers, w, h, pr.bgHex, warnings, outHex, check, checkPng, motifFrac, motifHFrac)
+    }
+
+    /** Breite und Höhe des sichtbaren Motivs (ohne Hintergrund und ausgeblendete Ebenen) relativ zum Bild. */
+    fun motifFrac(labels: IntArray, hidden: Set<Int>, w: Int, h: Int): Pair<Double, Double> {
+        var x0 = w; var x1 = -1; var y0 = h; var y1 = -1
+        for (y in 0 until h) {
+            val o = y * w
+            for (x in 0 until w) {
+                val l = labels[o + x]
+                if (l >= 0 && l !in hidden) {
+                    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y
+                }
+            }
+        }
+        if (x1 < 0) return 1.0 to 1.0
+        fun r6(v: Double) = Math.round(max(0.02, v) * 1e6) / 1e6
+        return r6((x1 - x0 + 1).toDouble() / w) to r6((y1 - y0 + 1).toDouble() / h)
     }
 
     private fun round1(v: Double) = (v * 10).roundToInt() / 10.0
@@ -682,6 +703,7 @@ object Engine {
             .put("background", r.background ?: JSONObject.NULL)
             .put("warnings", JSONArray(r.warnings)).put("palette", JSONArray(r.palette))
             .put("check", JSONObject().put("min_mm", r.check.minMm).put("issues", issues).put("total", r.check.total))
+            .put("motif_frac", r.motifFrac).put("motif_hfrac", r.motifHFrac)
             .put("check_png", if (r.checkPng.isNotEmpty()) "data:image/png;base64," +
                 android.util.Base64.encodeToString(r.checkPng, android.util.Base64.NO_WRAP) else JSONObject.NULL)
             .put("layers", layers)

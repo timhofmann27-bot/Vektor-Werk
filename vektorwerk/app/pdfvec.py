@@ -80,9 +80,14 @@ def parse_path(d: str) -> list[tuple[str, tuple[float, ...]]]:
     return out
 
 
-def _f(v: float) -> str:
-    s = f"{v:.3f}".rstrip("0").rstrip(".")
+def _f(v: float, nd: int = 3) -> str:
+    s = f"{v:.{nd}f}".rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
+
+
+def _m(v: float) -> str:
+    """Matrixwerte genauer: 0,283 statt 0,28346 wäre schon 0,2 mm Fehler auf 111 mm."""
+    return _f(v, 6)
 
 
 def _pdf_name(s: str) -> str:
@@ -118,7 +123,20 @@ def has_spot(svg: str) -> bool:
     return 'data-role="cut"' in svg or 'data-role="white"' in svg or "data-trim=" in svg
 
 
-def svg_to_pdf(svg: str, title: str = "Vektorwerk") -> bytes:
+class _Layer:
+    __slots__ = ("role", "spot", "alt", "rgb", "rule", "paths", "sw")
+
+    def __init__(self, role, spot, alt, rgb, rule, paths, sw):
+        self.role, self.spot, self.alt, self.rgb, self.rule, self.paths, self.sw = role, spot, alt, rgb, rule, paths, sw
+
+
+def _read(svg: str):
+    """SVG -> (Wurzel, viewBox, Breite in pt, Maßstab, Ebenen in Druckreihenfolge).
+
+    Reihenfolge: Farbflächen wie im SVG, danach Weißdruck, zuletzt die Schnittlinie. Weiß und Schnitt sind
+    überdruckend; stünde Weiß zuerst, würden die nicht überdruckenden Farbflächen es im RIP aussparen
+    (Knockout) und die Weiß-Separation bliebe unter dem Motiv leer.
+    """
     root = ET.fromstring(svg.encode("utf-8"))
     vb = [float(v) for v in (root.get("viewBox") or "").replace(",", " ").split()]
     if len(vb) != 4 or vb[2] <= 0 or vb[3] <= 0:
@@ -126,10 +144,9 @@ def svg_to_pdf(svg: str, title: str = "Vektorwerk") -> bytes:
     m = _MM.match(root.get("width") or "")
     w_pt = float(m.group(1)) * PT_PER_MM if m else vb[2] * PT_PER_MM
     s = w_pt / vb[2]
-    h_pt = vb[3] * s
-
-    spots: dict[str, tuple[str, tuple[float, ...]]] = {}  # Ressourcenname -> (Spot-Name, CMYK-Ersatzfarbe)
-    body = [f"q {_f(s)} 0 0 {_f(-s)} {_f(-vb[0] * s)} {_f(h_pt + vb[1] * s)} cm"]
+    colors: list[_Layer] = []
+    whites: list[_Layer] = []
+    cuts: list[_Layer] = []
     for el in root:
         if not isinstance(el.tag, str):
             continue
@@ -154,27 +171,45 @@ def svg_to_pdf(svg: str, title: str = "Vektorwerk") -> bytes:
                 paths.append(parse_path(ch.get("d")))
         if not paths:
             continue
-        rule = "f*" if (el.get("fill-rule") or "evenodd") == "evenodd" else "f"
+        rule = "evenodd" if (el.get("fill-rule") or "evenodd") == "evenodd" else "nonzero"
         if role == "cut":
-            key = f"CS{len(spots)}"
-            spots[key] = (el.get("data-spot") or "CutContour", (0, 1, 0, 0))
-            sw = float(el.get("stroke-width") or 0.25 / s)
-            body.append(f"q /GSop gs /{key} CS 1 SCN {_f(sw)} w 1 j 1 J")
-            body.extend(_ops(p) + "\nS" for p in paths)
-            body.append("Q")
+            cuts.append(_Layer("cut", el.get("data-spot") or "CutContour", (0, 1, 0, 0), None, rule, paths,
+                               float(el.get("stroke-width") or 0.25 / s)))
         elif role == "white":
-            key = f"CS{len(spots)}"
-            spots[key] = (el.get("data-spot") or "White", (0.25, 0, 0, 0))  # Ersatzfarbe nur zur Anzeige
-            body.append(f"q /GSop gs /{key} cs 1 scn")
-            body.extend(_ops(p) + f"\n{rule}" for p in paths)
-            body.append("Q")
+            # Ersatzfarbe nur zur Anzeige
+            whites.append(_Layer("white", el.get("data-spot") or "White", (0.25, 0, 0, 0), None, rule, paths, 0))
         else:
             fill = el.get("fill") or el.get("data-color")
             if not fill or fill == "none":
                 raise Unsupported("Ebene ohne Füllung")
-            r, g, b = _rgb(fill)
+            colors.append(_Layer(role, None, None, _rgb(fill), rule, paths, 0))
+    return root, vb, w_pt, s, colors + whites + cuts
+
+
+def svg_to_pdf(svg: str, title: str = "Vektorwerk") -> bytes:
+    root, vb, w_pt, s, layers = _read(svg)
+    h_pt = vb[3] * s
+
+    spots: dict[str, tuple[str, tuple[float, ...]]] = {}  # Ressourcenname -> (Spot-Name, CMYK-Ersatzfarbe)
+    body = [f"q {_m(s)} 0 0 {_m(-s)} {_m(-vb[0] * s)} {_m(h_pt + vb[1] * s)} cm"]
+    for ly in layers:
+        rule = "f*" if ly.rule == "evenodd" else "f"
+        if ly.role == "cut":
+            key = f"CS{len(spots)}"
+            spots[key] = (ly.spot, ly.alt)
+            body.append(f"q /GSop gs /{key} CS 1 SCN {_f(ly.sw)} w 1 j 1 J")
+            body.extend(_ops(p) + "\nS" for p in ly.paths)
+            body.append("Q")
+        elif ly.role == "white":
+            key = f"CS{len(spots)}"
+            spots[key] = (ly.spot, ly.alt)
+            body.append(f"q /GSop gs /{key} cs 1 scn")
+            body.extend(_ops(p) + f"\n{rule}" for p in ly.paths)
+            body.append("Q")
+        else:
+            r, g, b = ly.rgb
             body.append(f"{_f(r)} {_f(g)} {_f(b)} rg")
-            body.extend(_ops(p) + f"\n{rule}" for p in paths)
+            body.extend(_ops(p) + f"\n{rule}" for p in ly.paths)
     body.append("Q")
     content = zlib.compress("\n".join(body).encode("ascii"), 6)
 
@@ -220,3 +255,60 @@ def svg_to_pdf(svg: str, title: str = "Vektorwerk") -> bytes:
     out += "".join(f"{o:010d} 00000 n \n" for o in offs).encode()
     out += f"trailer\n<< /Size {len(objs) + 1} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
+
+
+def _ps_str(s: str) -> str:
+    t = (s or "Spot").encode("latin-1", "replace").decode("latin-1")
+    return "(" + t.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
+
+
+def _ps_ops(segs) -> str:
+    out = []
+    for op, v in segs:
+        if op == "M":
+            out.append(f"{_f(v[0])} {_f(v[1])} moveto")
+        elif op == "L":
+            out.append(f"{_f(v[0])} {_f(v[1])} lineto")
+        elif op == "C":
+            out.append(" ".join(_f(n) for n in v) + " curveto")
+        else:
+            out.append("closepath")
+    return "\n".join(out)
+
+
+def svg_to_eps(svg: str, title: str = "Vektorwerk") -> bytes:
+    """Dasselbe wie svg_to_pdf, aber als EPS (PostScript Level 2) mit Separation-Farbräumen und Überdrucken."""
+    root, vb, w_pt, s, layers = _read(svg)
+    h_pt = vb[3] * s
+    spots = []
+    for ly in layers:
+        if ly.spot and (ly.spot, ly.alt) not in spots:
+            spots.append((ly.spot, ly.alt))
+    safe_title = re.sub(r"[\r\n]", " ", title)[:120].encode("latin-1", "replace").decode("latin-1")
+    head = ["%!PS-Adobe-3.0 EPSF-3.0",
+            f"%%BoundingBox: 0 0 {int(-(-w_pt // 1))} {int(-(-h_pt // 1))}",
+            f"%%HiResBoundingBox: 0 0 {_f(w_pt)} {_f(h_pt)}",
+            "%%Creator: Vektorwerk", f"%%Title: {safe_title}", "%%LanguageLevel: 2"]
+    if spots:
+        head.append("%%DocumentCustomColors: " + " ".join(_ps_str(n) for n, _ in spots))
+        head.extend(f"%%CMYKCustomColor: {' '.join(_f(v) for v in alt)} {_ps_str(n)}" for n, alt in spots)
+    head.append("%%EndComments")
+    body = ["save", f"[{_m(s)} 0 0 {_m(-s)} {_m(-vb[0] * s)} {_m(h_pt + vb[1] * s)}] concat"]
+    for ly in layers:
+        fill = "eofill" if ly.rule == "evenodd" else "fill"
+        if ly.spot:
+            c, m, y, k = ly.alt
+            tint = f"{{ dup {_f(c)} mul exch dup {_f(m)} mul exch dup {_f(y)} mul exch {_f(k)} mul }}"
+            body.append(f"gsave [/Separation {_ps_str(ly.spot)} cvn /DeviceCMYK {tint}] setcolorspace 1 setcolor true setoverprint")
+            if ly.role == "cut":
+                body.append(f"{_f(ly.sw)} setlinewidth 1 setlinejoin 1 setlinecap")
+                body.extend(f"newpath\n{_ps_ops(p)}\nstroke" for p in ly.paths)
+            else:
+                body.extend(f"newpath\n{_ps_ops(p)}\n{fill}" for p in ly.paths)
+            body.append("grestore")
+        else:
+            r, g, b = ly.rgb
+            body.append(f"{_f(r)} {_f(g)} {_f(b)} setrgbcolor")
+            body.extend(f"newpath\n{_ps_ops(p)}\n{fill}" for p in ly.paths)
+    body += ["restore", "showpage", "%%EOF", ""]
+    return "\n".join(head + [b for b in body if b]).encode("latin-1")

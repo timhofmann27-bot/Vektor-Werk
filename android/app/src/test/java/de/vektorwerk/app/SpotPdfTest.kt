@@ -50,4 +50,45 @@ class SpotPdfTest {
         assertEquals("/Wei#C3#9F", SpotPdf.pdfName("Weiß"))
         assertEquals("/Kiss#20Cut", SpotPdf.pdfName("Kiss Cut"))
     }
+
+    private fun inflate(bytes: ByteArray): String {
+        val pdf = String(bytes, Charsets.ISO_8859_1)
+        val start = pdf.indexOf("stream\n") + 7
+        val len = Regex("/Length (\\d+)").find(pdf)!!.groupValues[1].toInt()
+        val inf = Inflater(); inf.setInput(bytes, start, len)
+        val out = ByteArrayOutputStream(); val buf = ByteArray(4096)
+        while (!inf.finished()) out.write(buf, 0, inf.inflate(buf))
+        return out.toString("US-ASCII")
+    }
+
+    @Test
+    fun weissNachDenFarben() {
+        // Weiß steht im SVG vor den Farben; im PDF muss es danach kommen, sonst spart der RIP es aus
+        val c = inflate(SpotPdf.write(doc(), 8.9, "x"))
+        assertTrue(c.indexOf(" rg\n") < c.indexOf(" cs 1 scn"))
+        assertTrue(c.indexOf(" cs 1 scn") < c.indexOf(" CS 1 SCN"))
+        assertTrue("genaue Matrix", c.startsWith("q 0.283465 0 0 -0.283465"))
+    }
+
+    @Test
+    fun epsMitSonderfarben() {
+        val eps = String(SpotPdf.eps(doc(), 8.9, "x"), Charsets.ISO_8859_1)
+        assertTrue(eps.startsWith("%!PS-Adobe-3.0 EPSF-3.0"))
+        assertTrue(eps.contains("%%CMYKCustomColor: 0 1 0 0 (CutContour)"))
+        assertTrue(eps.contains("[/Separation (RDG_WHITE) cvn /DeviceCMYK"))
+        assertTrue(eps.indexOf("setrgbcolor") < eps.indexOf("(RDG_WHITE) cvn /DeviceCMYK"))
+        assertTrue(eps.contains("true setoverprint"))
+    }
+
+    @Test
+    fun pngMitDpi() {
+        // kleinstes gültiges PNG-Gerüst: Signatur + IHDR (25 Byte) + IEND
+        val sig = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10)
+        val ihdr = ByteArray(25).also { it[3] = 13; "IHDR".toByteArray().copyInto(it, 4) }
+        val iend = ByteArray(12).also { "IEND".toByteArray().copyInto(it, 4) }
+        val png = PngInfo.withDpi(sig + ihdr + iend, 300.0)
+        assertEquals(300, PngInfo.pngDpi(png))
+        assertEquals(sig.size + ihdr.size + 21 + iend.size, png.size)
+        assertEquals(0, PngInfo.pngDpi(sig + ihdr + iend))
+    }
 }

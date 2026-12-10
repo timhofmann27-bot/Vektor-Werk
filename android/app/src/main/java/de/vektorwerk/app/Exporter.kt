@@ -162,7 +162,7 @@ object Exporter {
     fun convert(svg: String, fmt: String, widthCm: Double, name: String): ByteArray = when (fmt) {
         "svg" -> svg.toByteArray()
         "pdf" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.write(d, widthCm, name) else pdf(d, widthCm) }
-        "eps" -> eps(parse(svg), widthCm)
+        "eps" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.eps(d, widthCm, name) else eps(d, widthCm) }
         "png" -> png(parse(svg).pixels(), widthCm)
         "films" -> films(parse(svg).printable(), name, widthCm)
         else -> throw IllegalArgumentException("Unbekanntes Format.")
@@ -213,7 +213,7 @@ object Exporter {
         val bmp = Bitmap.createBitmap(max(1, pw), max(1, ph), Bitmap.Config.ARGB_8888)
         drawDoc(Canvas(bmp), doc, 0.0, 0.0, pw.toDouble(), ph.toDouble())
         val out = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.PNG, 100, out); bmp.recycle()
-        return out.toByteArray()
+        return PngInfo.withDpi(out.toByteArray(), pw / (widthCm / 2.54))
     }
 
     // ------------------------------------------------------------ Siebdruck-Filme
@@ -440,6 +440,7 @@ object Exporter {
                 while (folder in used) folder = "${base}_${k++}"
                 used.add(folder)
                 for (fmt in formats) {
+                    if (fmt == "films" && it.has("textil") && !it.optBoolean("textil", true)) continue  // Filme nur für Shirt-Motive
                     val body = convert(it.getString("svg"), fmt, it.optDouble("width_cm", 28.0), base)
                     z.putNextEntry(ZipEntry("$folder/$base${SUFFIX[fmt]}")); z.write(body); z.closeEntry()
                 }

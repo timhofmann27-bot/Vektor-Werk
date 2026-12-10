@@ -129,6 +129,8 @@ class Result:
     palette: list[str] = field(default_factory=list)
     check: dict = field(default_factory=dict)  # Druck-Check-Zusammenfassung
     check_png: bytes = b""  # Overlay der Problemstellen (halbe Auflösung), leer wenn alles ok
+    motif_frac: float = 1.0  # Anteil der Motivbreite an der Bildbreite; die Druckbreite gilt für das Motiv
+    motif_hfrac: float = 1.0  # dasselbe für die Höhe
 
 
 # ----------------------------------------------------------- Farbhelfer ---
@@ -600,9 +602,12 @@ def vectorize(data: bytes, options: Options) -> Result:
     k = len(centers)
     labels = _smooth_labels(labels, k, opts["smoothing"] * max(1.0, scale ** 0.5))
 
-    px_per_mm = w / (options.width_cm * 10.0)
-    min_mm = options.min_line_mm if options.min_line_mm is not None else opts["min_line_mm"]
     hidden = set(options.hidden)
+    # Die Druckbreite gilt für das Motiv, nicht für das ganze Bild (Rand, entfernter Hintergrund)
+    motif_frac, motif_hfrac = _motif_frac(labels, hidden)
+    img_cm = options.width_cm / motif_frac
+    px_per_mm = w / (img_cm * 10.0)
+    min_mm = options.min_line_mm if options.min_line_mm is not None else opts["min_line_mm"]
     if options.fix_thin:
         labels = _thicken(labels, k, hidden, px_per_mm, min_mm)
     check, overlay = _print_check(labels, k, hidden, px_per_mm, min_mm, out_hex)
@@ -643,7 +648,7 @@ def vectorize(data: bytes, options: Options) -> Result:
     if options.underbase:
         visible = [j for j in range(k) if areas[j] > 0 and j not in set(options.hidden)]
         mask = np.isin(labels, visible).astype(np.uint8)
-        choke_px = options.choke_mm / 10.0 / options.width_cm * w
+        choke_px = options.choke_mm / 10.0 / img_cm * w
         r = int(round(choke_px))
         if r >= 1:
             mask = cv2.erode(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
@@ -657,8 +662,22 @@ def vectorize(data: bytes, options: Options) -> Result:
         warnings.append(f"Sehr viele Ankerpunkte ({total_nodes:,}). Glättung oder Fleckenfilter erhöhen."
                         .replace(",", "."))
 
-    return Result(svg=build_svg(layers, w, h, options.width_cm), layers=layers, width=w, height=h,
-                  background=bg_hex, warnings=warnings, palette=out_hex, check=check, check_png=check_png)
+    return Result(svg=build_svg(layers, w, h, img_cm), layers=layers, width=w, height=h,
+                  background=bg_hex, warnings=warnings, palette=out_hex, check=check, check_png=check_png,
+                  motif_frac=motif_frac, motif_hfrac=motif_hfrac)
+
+
+def _motif_frac(labels: np.ndarray, hidden: set[int]) -> tuple[float, float]:
+    """Breite und Höhe des sichtbaren Motivs (ohne Hintergrund und ausgeblendete Ebenen) relativ zum Bild."""
+    fg = labels >= 0
+    if hidden:
+        fg &= ~np.isin(labels, list(hidden))
+    cols, rows = np.flatnonzero(fg.any(axis=0)), np.flatnonzero(fg.any(axis=1))
+    if cols.size == 0:
+        return 1.0, 1.0
+    fw = (int(cols[-1]) - int(cols[0]) + 1) / labels.shape[1]
+    fh = (int(rows[-1]) - int(rows[0]) + 1) / labels.shape[0]
+    return round(max(0.02, fw), 6), round(max(0.02, fh), 6)
 
 
 def build_svg(layers: list[Layer], w: int, h: int, width_cm: float) -> str:

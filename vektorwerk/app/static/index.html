@@ -631,7 +631,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
         <label><input type="checkbox" value="svg" checked> SVG</label>
         <label class="pro"><input type="checkbox" value="eps"> EPS</label>
         <label class="pro"><input type="checkbox" value="png"> PNG</label>
-        <label class="textilonly"><input type="checkbox" value="films" checked> Filme</label>
+        <label title="Siebdruck-Filme – nur für Shirt-Motive, Sticker &amp; Co. bekommen keine"><input type="checkbox" value="films" checked> Filme (Shirt-Motive)</label>
       </div>
       <button class="btn" id="zipBtn" style="width:100%">ZIP herunterladen</button>
     </section>
@@ -737,7 +737,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
           <b>Button:</b> runde Vorlage mit Umschlag für die Buttonmaschine.<br>
           Die Ansicht <b>Produkt</b> zeigt, wie es fertig aussieht.</dd>
       <dt id="h-schnitt">Schnittlinie (CutContour)</dt>
-      <dd>Die Linie, an der Sticker oder Aufnäher ausgeschnitten werden. Sie liegt als <b>Sonderfarbe</b> (meist „CutContour“, in Magenta) im PDF – so erkennt die Software der Druckerei sie automatisch. Sie wird nicht mitgedruckt. Manche Druckereien (z. B. WIRmachenDRUCK) wollen <b>keine</b> Schnittlinie in der Datei und legen sie selbst an – das regelt das <b>Druckerei-Profil</b>. Für Cricut, Silhouette & Co. gibt es sie immer einzeln als „Schnittlinie SVG“.</dd>
+      <dd>Die Linie, an der Sticker oder Aufnäher ausgeschnitten werden. Sie liegt als <b>Sonderfarbe</b> (meist „CutContour“, in Magenta) im PDF – so erkennt die Software der Druckerei sie automatisch. Sie wird nicht mitgedruckt. Manche Druckereien wollen bei festen Formen (Rechteck, Kreis, Oval) <b>keine</b> Schnittlinie in der Datei und schneiden selbst, bei freier Form aber eine Linie mit eigenem Namen – WIRmachenDRUCK z. B. „cutkontur“. Das regelt das <b>Druckerei-Profil</b>. Für Cricut, Silhouette & Co. gibt es sie immer einzeln als „Schnittlinie SVG“.</dd>
       <dt id="h-druckerei">Druckerei-Profil</dt>
       <dd>Jede Druckerei hat eigene Vorgaben: wie viel Beschnitt, ob eine Schnittlinie in die Datei soll und wie die Sonderfarben heißen („CutContour“, „Thru-cut“, „RDG_WHITE“ …). Wähle bei Stickern unter <b>Druckerei</b> das passende Profil – Beschnitt, Abstand und Namen werden dann gesetzt. Im Profi-Modus kannst du die Namen ändern und als <b>eigenes Profil speichern</b>.</dd>
       <dt id="h-weiss">Weißdruck (transparente Folie)</dt>
@@ -888,7 +888,8 @@ function cmykCheck(hex) {
   cmykCache.set(hex, r); return r;
 }
 // Digitaldruck (CMYK): Sticker & Co. und DTF – bei Siebdruck/Plotter gibt es Volltonfarben
-const isDigital = f => !!prod(f) || ['dtf', 'detail'].includes(state.preset);
+const presetOf = f => (f && f.settings && state.presets[f.settings.preset] ? f.settings.preset : state.preset);
+const isDigital = f => !!prod(f) || ['dtf', 'detail'].includes(presetOf(f));
 const cmykOut = f => !f || !f.result || !isDigital(f) ? [] : f.result.layers
   .filter(l => l.role === 'color' && !(f.edits[l.pi] || {}).hidden).map(l => layerHex(f, l.pi)).filter(h => !cmykCheck(h).ok);
 function nearestPantone(hex) {
@@ -954,9 +955,9 @@ function changed() {
 
 ['#colors', '#smoothing', '#speckle', '#background'].forEach(id =>
   $(id).addEventListener('input', () => { syncOutputs(); changed(); }));
-$('#width').addEventListener('input', () => { if (!simple()) changed(); });
 $('#underbase').addEventListener('change', () => { syncOutputs(); refine(cur()); });
-$('#width').addEventListener('change', () => { const f = cur(); if (f && f.result && (prod(f) || simple())) { f._pc = null; refine(f); } });
+// Neue Größe: Bearbeitungen (Pantone, Zusammenlegen, Pinsel) bleiben erhalten – kein komplettes Neu-Berechnen
+$('#width').addEventListener('change', () => { const f = cur(); if (f && f.result) { f._pc = null; refine(f); } });
 $('#choke').addEventListener('input', syncOutputs);
 $('#choke').addEventListener('change', () => refine(cur()));
 
@@ -1027,10 +1028,19 @@ function removeFile(f) {
   renderFiles(); markDirty();
 }
 
+// Einstellungen eines Motivs in die Bedienelemente übernehmen (ohne neu zu rechnen)
+function applySettings(st) {
+  if (st.preset && st.preset !== state.preset && state.presets[st.preset]) setPreset(st.preset, false);
+  const set = (id, v) => { if (v !== undefined && v !== null && v !== '') $(id).value = v; };
+  set('#colors', st.colors); set('#smoothing', st.smoothing); set('#speckle', st.speckle); set('#background', st.background);
+  set('#width', st.width_cm); set('#choke', st.choke_mm);
+  if (st.underbase !== undefined) $('#underbase').checked = !!st.underbase && st.underbase !== 'false';
+  syncOutputs();
+}
 function select(id) {
   state.cur = id; renderFiles();
   const f = cur();
-  if (f.settings && f.settings.width_cm) $('#width').value = f.settings.width_cm;  // Breite gehört zum Motiv
+  if (f.settings) applySettings(f.settings);  // Breite, Verfahren, Unterleger usw. gehören zum Motiv
   $('#empty').classList.add('hidden'); $('#stage').classList.remove('hidden');
   $('#orig').onload = () => fit();
   $('#orig').src = f.url;
@@ -1083,7 +1093,10 @@ function refine(f) {
 }
 
 $('#run').onclick = () => { const f = cur(); if (!f) return; $('#run').classList.remove('pulse'); const s = settings(); enqueue(() => process(f, s, 'auto')); };
-$('#runAll').onclick = () => { $('#run').classList.remove('pulse'); const s = settings(); for (const f of state.files) enqueue(() => process(f, s, 'auto')); };
+// Die Breite gehört zum Motiv: „Alle berechnen“ übernimmt Verfahren/Farben, aber jedes Motiv behält seine Größe
+$('#runAll').onclick = () => { $('#run').classList.remove('pulse'); const s = settings();
+  for (const f of state.files) { const fs = { ...s, width_cm: f.id === state.cur || !(f.settings && f.settings.width_cm) ? s.width_cm : f.settings.width_cm };
+    enqueue(() => process(f, fs, 'auto')); } };
 
 // ================================================================ Verlauf (Rückgängig / Wiederholen)
 function snap(f) {
@@ -1239,7 +1252,7 @@ function renderResult() {
 
 function renderStats(f) {
   const r = f.result, vis = r.layers.filter(l => !(f.edits[l.pi] || {}).hidden);
-  const wcm = +f.settings.width_cm, hcm = wcm * r.height / r.width, pc = compose(f);
+  const [wcm, hcm] = motifCm(f), pc = compose(f);
   $('#stats').innerHTML = [
     [vis.length, vis.length === 1 ? 'Film / Sieb' : 'Filme / Siebe'],
     [vis.reduce((a, l) => a + l.paths, 0).toLocaleString('de'), 'Pfade'],
@@ -1557,7 +1570,7 @@ function renderMockup() {
   if (!f || !f.result) { box.innerHTML = ''; return; }
   if (prod(f)) return renderProductMock(f);
   const g = mockGeom(), back = $('#mSide').value === 'back', sp = shirtPath(g, back);
-  const r = f.result, wcm = +f.settings.width_cm, hcm = wcm * r.height / r.width;
+  const r = f.result, wcm = imgCm(f), hcm = wcm * r.height / r.width, [mw, mh] = motifCm(f);
   const top = sp.drop + (+$('#mOff').value || 0);
   const x0 = -wcm / 2;
   const doc = new DOMParser().parseFromString(editedSvg(f), 'image/svg+xml');
@@ -1606,11 +1619,11 @@ function renderMockup() {
     ${back ? `<path d="M-4 1.5 h8 v3 h-8 z" fill="#fff" opacity=".85"/><text x="0" y="3.6" font-size="1.6" text-anchor="middle" fill="#555" font-family="sans-serif">${$('#mSize').value}</text>` : ''}
   </svg>`;
   const maxW = g.W - 8, note = $('#mocknote');
-  const tooWide = wcm > maxW, tooLong = top + hcm > g.L - 4;
+  const tooWide = mw > maxW, tooLong = top + hcm > g.L - 4;
   note.classList.toggle('bad', tooWide || tooLong);
-  note.textContent = tooWide ? `⚠ Motiv (${fmt(wcm)} cm) ist breiter als der übliche Druckbereich bei Größe ${$('#mSize').value} (max. ca. ${fmt(maxW)} cm).`
+  note.textContent = tooWide ? `⚠ Motiv (${fmt(mw)} cm) ist breiter als der übliche Druckbereich bei Größe ${$('#mSize').value} (max. ca. ${fmt(maxW)} cm).`
     : tooLong ? '⚠ Motiv reicht zu weit nach unten. Abstand oder Druckbreite verringern.'
-    : `${back ? 'Rücken' : 'Brust'} · Motiv ${fmt(wcm)} × ${fmt(hcm)} cm · Größe ${$('#mSize').value} (Brustbreite ${g.W} cm)`;
+    : `${back ? 'Rücken' : 'Brust'} · Motiv ${fmt(mw)} × ${fmt(mh)} cm · Größe ${$('#mSize').value} (Brustbreite ${g.W} cm)`;
 }
 
 // ================================================================ Zoom, Verschieben, Malen
@@ -2066,19 +2079,21 @@ async function downloadFile(f, kind, b) {
   if (kind === 'svg' || kind === 'cut') return save(new Blob([svg], { type: 'image/svg+xml' }), `${name}${SUFFIX[kind]}`);
   await busyBtn(b, async () => {
     const fd = new FormData(); fd.append('svg', svg); fd.append('fmt', kind === 'cutpdf' ? 'pdf' : kind); fd.append('name', name);
-    fd.append('width_cm', c ? c.widthCm : f.settings.width_cm);
+    fd.append('width_cm', c ? c.widthCm : imgCm(f));
     const r = await fetch('/api/export', { method: 'POST', body: fd });
     if (!r.ok) throw new Error((await r.json()).detail);
     save(await r.blob(), `${name}${SUFFIX[kind]}`);
+    const dpi = +r.headers.get('X-Vektorwerk-Dpi');
+    if (kind === 'png' && dpi && dpi < 295) toast(`PNG mit ${dpi} dpi – für 300 dpi ist das Motiv in dieser Größe zu groß`);
   });
 }
 $('#zipBtn').onclick = () => busyBtn($('#zipBtn'), async () => {
   const items = state.files.filter(f => f.result).map(f => {
     const c = compose(f);
-    return c ? { name: fileBase(f), svg: c.svg, width_cm: c.widthCm, cut_svg: c.cutSvg }
-             : { name: f.name, svg: editedSvg(f), width_cm: +f.settings.width_cm };
+    return c ? { name: fileBase(f), svg: c.svg, width_cm: c.widthCm, cut_svg: c.cutSvg, textil: false }
+             : { name: f.name, svg: editedSvg(f), width_cm: imgCm(f), textil: true };
   });
-  // nur sichtbare Häkchen zählen (Filme gibt es nur bei Textil, EPS/PNG nur im Profi-Modus)
+  // nur sichtbare Häkchen zählen (EPS/PNG nur im Profi-Modus); Filme entstehen nur für Shirt-Motive
   const formats = [...document.querySelectorAll('#zipFmts input:checked')].filter(i => i.closest('label').offsetParent).map(i => i.value);
   if (!formats.length) throw new Error('Mindestens ein Format wählen.');
   const fd = new FormData(); fd.append('items', JSON.stringify(items)); fd.append('formats', JSON.stringify(formats));
@@ -2097,7 +2112,7 @@ function proofData(f) {
     rows.push(['Produkt', PRODUCTS[p.type] + (p.type === 'button' ? '' : ` · ${SHAPES[p.shape] || ''}`)]);
     for (const [l, , v] of formatInfo(f).rows) rows.push([l, unesc(v)]);
     if (p.type === 'sticker') rows.push(['Material', p.transparent ? `Transparente Folie${c.whiteName ? ' mit Weißdruck' : ''}` : `bedruckt, Hintergrund ${p.bg}`]);
-    if (p.type === 'sticker' && !p.transparent) rows.push(['Beschnitt', `${fmt(p.bleed)} mm`]);
+    if (p.type === 'sticker') rows.push(['Beschnitt', `${fmt(p.bleed)} mm`]);
     if (p.type === 'patch') rows.push(['Rand', `${fmt(p.border)} mm, ${p.borderColor}`], ['Stoff', p.bg]);
     if (p.type !== 'button') rows.push(['Schnittlinie', c.hasCut ? `Sonderfarbe „${c.cutName}“` : 'legt die Druckerei an']);
     const cutG = (c.cutSvg.match(/<g id="CutContour"[\s\S]*?<\/g>/) || [''])[0];
@@ -2105,8 +2120,8 @@ function proofData(f) {
     if (p.type === 'sticker' && p.transparent) backdrop = '#E9E9E9';
     title = `${f.name} – ${PRODUCTS[p.type]} ${p.type === 'button' ? `Ø ${fmt(p.d)} mm` : `${fmt(c.endMm[0])} × ${fmt(c.endMm[1])} mm`}`;
   } else {
-    const wcm = +f.settings.width_cm, hcm = wcm * r.height / r.width, pr = state.presets[state.preset];
-    rows.push(['Produkt', 'T-Shirt & Textil'], ['Druckverfahren', pr ? pr.label : state.preset],
+    const [wcm, hcm] = motifCm(f), pr = state.presets[presetOf(f)];
+    rows.push(['Produkt', 'T-Shirt & Textil'], ['Druckverfahren', pr ? pr.label : presetOf(f)],
               ['Druckgröße', `${fmt(wcm)} × ${fmt(hcm)} cm`], ['Textilfarbe', state.shirt.toUpperCase()], ['Farben', String(colors.length)]);
     svg = editedSvg(f); backdrop = state.shirt;
     title = `${f.name} – Druck ${fmt(wcm)} × ${fmt(hcm)} cm`;
@@ -2172,9 +2187,11 @@ const r05 = v => Math.round(v * 2) / 2;
 const CUT_COLOR = '#FF00FF';
 // Druckerei-Profile: Namen der Sonderfarben für Schnittlinie und Weißdruck, Beschnitt, Abstand.
 // cut/white = null: Die Druckerei will keine Schnittlinie in der Datei (legt sie selbst an) bzw. druckt kein Weiß.
+// cutContour: eigener Name für die Form „Kontur“ (freie Form), falls die Druckerei dort etwas anderes verlangt als bei festen Formen.
+// minMm: kleinste Seite des Endformats, die die Druckerei annimmt.
 const PRINT_PROFILES = [
-  { id: 'wmd', name: 'WIRmachenDRUCK', cut: null, white: null, bleed: 3, gap: 3,
-    note: '4/0-farbig (CMYK), 3 mm Beschnitt. Die Konturlinie legt die Druckerei selbst an – keine Schnittlinie in der Datei. Weiß ist auf transparenter Folie nicht druckbar.' },
+  { id: 'wmd', name: 'WIRmachenDRUCK', cut: null, cutContour: 'cutkontur', white: null, bleed: 3, gap: 3, minMm: 20,
+    note: '4/0-farbig (CMYK), 3 mm Beschnitt, mindestens 20 × 20 mm. Feste Formen (Rechteck, Kreis, Oval): keine Schnittlinie in der Datei, die Druckerei schneidet selbst. Freie Form (Kontur): Schnittlinie als Sonderfarbe „cutkontur“ (100 % Magenta). Weiß ist auf transparenter Folie nicht druckbar.' },
   { id: 'cut', name: 'Mit Schnittlinie (CutContour)', cut: 'CutContour', white: 'White', bleed: 2, gap: 3,
     note: 'Schnittlinie „CutContour“ und Weißdruck „White“ als Sonderfarben – üblich bei Digitaldruck mit Plotter.' },
   { id: 'roland', name: 'Roland VersaWorks', cut: 'CutContour', white: 'RDG_WHITE', bleed: 2, gap: 3,
@@ -2191,7 +2208,11 @@ const allProfiles = () => [...PRINT_PROFILES, ...userProfiles()];
 const profileById = id => allProfiles().find(x => x.id === id);
 const lastProfile = () => profileById(store.get('profile')) || PRINT_PROFILES[0];
 // Projekte von vor den Profilen: wie bisher Schnittlinie „CutContour“, kein Weißdruck
-const cutName = p => p.type !== 'sticker' || !p.profile ? 'CutContour' : p.cutName || null;
+const cutName = p => p.type !== 'sticker' || !p.profile ? 'CutContour' : (cutKey(p) === 'cutContour' ? contourName(p) : p.cutName) || null;
+// Name für die freie Form; Sticker aus 1.2.0 mit WIRmachenDRUCK-Profil kennen das Feld noch nicht
+const contourName = p => p.cutContour !== undefined ? p.cutContour : p.profile === 'wmd' ? 'cutkontur' : undefined;
+// Feld des Produkts, das den Schnittlinien-Namen der aktuellen Form trägt
+const cutKey = p => p.shape === 'contour' && contourName(p) !== undefined ? 'cutContour' : 'cutName';
 const whiteName = p => p.type === 'sticker' && p.profile ? p.whiteName || null : null;
 const useWhite = p => p.type === 'sticker' && !!p.transparent && !!whiteName(p) && p.white !== false;
 const spotClean = v => String(v || '').replace(/[<>"&'\\]/g, '').trim().slice(0, 40);
@@ -2208,7 +2229,7 @@ function productDefaults(type, f) {
   if (type === 'sticker') {
     const pr = lastProfile();
     return { type, shape: 'contour', gap: pr.gap, bleed: pr.bleed, bg, transparent: false, w: 80, h: 80, lock: 'w', radius: 4,
-             profile: pr.id, cutName: pr.cut, whiteName: pr.white, white: true };
+             profile: pr.id, cutName: pr.cut, cutContour: pr.cutContour, whiteName: pr.white, white: true };
   }
   if (type === 'patch') return { type, shape: 'contour', gap: 2, border: 2.5, borderColor: contrast, bg, w: 80, h: 80, lock: 'w', radius: 4 };
   if (type === 'button') return { type, d: 38, cut: BUTTON_CUT[38], bg };
@@ -2371,7 +2392,7 @@ function contourPaths(groups, bb, p, u) {
   const toU = loop => rdp(loop.map(([x, y]) => [box.x + (x + 0.5) / k, box.y + (y + 0.5) / k]), 0.35 / k);
   const path = t => isoLoops(S, W, H, t).map(l => smoothPath(toU(l))).join('');
   const res = { cut: path(0), outer: null, inner: null, mid: null };
-  if (p.type === 'sticker' && p.bleed > 0 && !p.transparent) res.outer = path(p.bleed * u * k);
+  if (p.type === 'sticker' && p.bleed > 0) res.outer = path(p.bleed * u * k);
   if (p.type === 'patch' && p.border > 0) { res.inner = path(-p.border * u * k); res.mid = path(-p.border / 2 * u * k); }
   return res;
 }
@@ -2438,7 +2459,7 @@ function compose(f) {
       ? ellipsePath(cx, cy, (W / 2 + lv) * u, (H / 2 + lv) * u)
       : roundRectPath(cx - (W / 2 + lv) * u, cy - (H / 2 + lv) * u, (W + 2 * lv) * u, (H + 2 * lv) * u, R > 0 ? Math.max(0, R + lv) * u : 0);
     cut = mk(0); safe = mk(-m);
-    if (p.type === 'sticker' && p.bleed > 0 && !p.transparent) outer = mk(p.bleed);
+    if (p.type === 'sticker' && p.bleed > 0) outer = mk(p.bleed);
     if (p.type === 'patch' && p.border > 0) { inner = mk(-p.border); mid = mk(-p.border / 2); }
   } else {
     const g = p.gap * u;
@@ -2450,7 +2471,7 @@ function compose(f) {
       return roundRectPath(bb.x - o, bb.y - o, bb.w + 2 * o, bb.h + 2 * o, rc);
     };
     cut = mk(0);
-    if (p.type === 'sticker' && p.bleed > 0 && !p.transparent) outer = mk(p.bleed);
+    if (p.type === 'sticker' && p.bleed > 0) outer = mk(p.bleed);
     if (p.type === 'patch' && p.border > 0) { inner = mk(-p.border); mid = mk(-p.border / 2); }
   }
   // Rahmen der Datei = äußerste Form
@@ -2496,7 +2517,12 @@ function compose(f) {
   return f._pc;
 }
 const exportSvgOf = f => { const c = compose(f); return c ? c.svg : editedSvg(f); };
-const exportWidthOf = f => { const c = compose(f); return c ? c.widthCm : +f.settings.width_cm; };
+const exportWidthOf = f => { const c = compose(f); return c ? c.widthCm : imgCm(f); };
+// Breite der ganzen Bildfläche in cm. Die eingegebene Druckbreite gilt für das Motiv; motif_frac (Motivbreite / Bildbreite)
+// liefert die Engine. Ergebnisse von vor 1.2.1 haben ihn nicht: dort galt die Breite für das ganze Bild.
+const imgCm = f => +f.settings.width_cm / ((f.result && f.result.motif_frac) || 1);
+// Druckgröße des Motivs in cm [Breite, Höhe]
+const motifCm = f => { const r = f.result, w = imgCm(f), h = w * r.height / r.width; return [w * (r.motif_frac || 1), h * (r.motif_hfrac || 1)]; };
 
 // ---------- Vorschau des Produkts (im Mockup-Bereich und im Assistenten)
 // k = Schriftfaktor der Maßangaben (kleine Vorschau im Assistenten braucht größere Schrift)
@@ -2557,7 +2583,7 @@ function productSvg(f, opts = {}) {
   let extra = '';
   if (opts.dims) {
     // Beschnittzone (wird abgeschnitten) halbtransparent, Sicherheitsabstand blau gestrichelt
-    if (c.outer) extra += `<path d="${c.outer}${c.cut}" fill-rule="evenodd" fill="${bg}" opacity=".55"/><path d="${c.outer}" fill="none" stroke="#888" stroke-width="${lw * 0.7}" stroke-dasharray="${0.6 * u} ${0.6 * u}"/>`;
+    if (c.outer) extra += `<path d="${c.outer}${c.cut}" fill-rule="evenodd" fill="${p.transparent ? `url(#${id}chk)` : bg}" opacity=".55"/><path d="${c.outer}" fill="none" stroke="#888" stroke-width="${lw * 0.7}" stroke-dasharray="${0.6 * u} ${0.6 * u}"/>`;
     if (c.safe) extra += `<path d="${c.safe}" fill="none" stroke="#1f6fe5" stroke-opacity=".8" stroke-width="${lw * 0.8}" stroke-dasharray="${0.8 * u} ${0.8 * u}"/>`;
   }
   if (opts.cut) extra += `<path d="${c.cut}" fill="none" stroke="${c.hasCut ? CUT_COLOR : '#8a8a8a'}" stroke-width="${lw}" stroke-dasharray="${1.2 * u} ${0.8 * u}"/>` +
@@ -2588,16 +2614,16 @@ function formatInfo(f) {
     ok(`Button Ø ${fmt(p.d)} mm, Druckvorlage Ø ${fmt(p.cut)} mm`);
   } else {
     const round = p.shape === 'circle', end = round ? `Ø ${fmt(c.endMm[0])} mm` : mm(c.endMm);
-    const bleed = p.type === 'sticker' && !p.transparent && p.bleed > 0;
+    const bleed = p.type === 'sticker' && p.bleed > 0;
     const data = round ? `Ø ${fmt(c.dataMm[0])} mm` : mm(c.dataMm);
     rows.push(['Endformat', 'fertige Größe nach dem Schnitt', end]);
-    rows.push(['Datenformat', bleed ? `Dateigröße mit ${fmt(p.bleed)} mm Beschnitt` : p.type === 'sticker' && p.transparent ? 'transparente Folie, ohne Beschnitt' : 'Dateigröße, ohne Beschnitt', data]);
+    rows.push(['Datenformat', bleed ? `Dateigröße mit ${fmt(p.bleed)} mm Beschnitt` : 'Dateigröße, ohne Beschnitt', data]);
     rows.push(['Motiv', p.type === 'patch' ? `${fmt(p.gap)} mm Abstand zum Rand` : p.shape === 'contour' ? `${fmt(p.gap)} mm Abstand zur Schnittlinie` : `mit ${fmt(p.gap)} mm Sicherheitsabstand eingepasst`, mm(c.motifMm)]);
-    line = `Endformat ${end}` + (p.type === 'patch' ? ` · Rand ${fmt(p.border)} mm` : p.transparent ? ' · transparente Folie' : bleed ? ` · Datenformat ${data} (${fmt(p.bleed)} mm Beschnitt)` : ' · ohne Beschnitt');
+    line = `Endformat ${end}` + (p.type === 'patch' ? ` · Rand ${fmt(p.border)} mm` : bleed ? ` · Datenformat ${data} (${fmt(p.bleed)} mm Beschnitt)` : ' · ohne Beschnitt');
     ok(`Endformat ${end}`);
     if (p.type === 'sticker') {
-      if (p.transparent) ok('Transparente Folie – kein Beschnitt nötig');
-      else if (p.bleed >= 1) ok(`Beschnitt ${fmt(p.bleed)} mm rundum`);
+      if (p.bleed >= 1) ok(`Beschnitt ${fmt(p.bleed)} mm rundum${p.transparent ? ' (bleibt auf Klarfolie leer)' : ''}`);
+      else if (p.transparent) bad('Kein Beschnitt – die meisten Druckereien verlangen das Datenformat auch bei Klarfolie (meist 2–3 mm)', 'bleed');
       else bad('Zu wenig Beschnitt – am Rand können weiße Blitzer entstehen (empfohlen 2 mm)', 'bleed');
       if (p.gap >= 1.5) ok(`${p.shape === 'contour' ? 'Abstand' : 'Sicherheitsabstand'} ${fmt(p.gap)} mm`);
       else bad('Sicherheitsabstand unter 1,5 mm – das Motiv könnte angeschnitten werden', 'gap');
@@ -2612,7 +2638,8 @@ function formatInfo(f) {
   if (p.type === 'sticker' && p.profile) {
     const pr = profileById(p.profile);
     rows.push(['Druckerei', c.hasCut ? `Schnittlinie „${esc(c.cutName)}“` : 'ohne Schnittlinie in der Datei', esc(pr ? pr.name : 'Eigene Werte')]);
-    if (pr && !p.transparent && p.bleed < pr.bleed) bad(`${pr.name} verlangt ${fmt(pr.bleed)} mm Beschnitt`, 'bleed');
+    if (pr && pr.minMm && Math.min(...c.endMm) < pr.minMm - 0.05) bad(`${pr.name} druckt Sticker erst ab ${fmt(pr.minMm)} × ${fmt(pr.minMm)} mm`, 'size');
+    if (pr && p.bleed < pr.bleed) bad(`${pr.name} verlangt ${fmt(pr.bleed)} mm Beschnitt`, 'bleed');
   }
   if (c.hasCut) ok(`Schnittlinie „${c.cutName}“ als Sonderfarbe im PDF`);
   else ok('Keine Schnittlinie in der Datei – die Druckerei legt die Kontur an');
@@ -2646,7 +2673,7 @@ function renderFmtBox(f) {
   if (!f || !f.result) { el.innerHTML = ''; return; }
   if (prod(f)) el.innerHTML = fmtCardHtml(formatInfo(f), 'all');
   else {
-    const r = f.result, wcm = +f.settings.width_cm, hcm = wcm * r.height / r.width, iss = checkTotal(f);
+    const [wcm, hcm] = motifCm(f), iss = checkTotal(f);
     el.innerHTML = `<div class="fmt"><div><span>Druckgröße<small>Breite × Höhe des Motivs</small></span><b>${fmt(wcm)} × ${fmt(hcm)} cm</b></div></div>
       <ul class="clist"><li class="${iss ? 'w' : ''}"><span>${iss ? `${iss} Problemstelle${iss > 1 ? 'n' : ''} im Druck-Check` : 'Druck-Check: alles druckbar'}</span>${iss ? '<button class="linkbtn" data-go="check">Ansehen</button>' : ''}</li>` +
       (isDigital(f) && cmykOut(f).length ? `<li class="w"><span>${cmykOut(f).length} Farbe(n) werden im Druck (CMYK) stumpfer</span><button class="linkbtn" data-go="cmyk">Ansehen</button></li>` : '') + `</ul>`;
@@ -2658,7 +2685,7 @@ function renderFmtBox(f) {
 let syncT;
 function syncWidth(f) {
   const c = compose(f); if (!c || !f.settings || f.status === 'busy') return;
-  const want = Math.min(200, Math.max(1, Math.round(c.imgCm * 100) / 100));
+  const want = Math.min(200, Math.max(1, Math.round(c.motifMm[0] / 10 * 100) / 100));  // Druckbreite = Motivbreite
   if (Math.abs(want - +f.settings.width_cm) / want < 0.02) return;
   clearTimeout(syncT);
   syncT = setTimeout(() => { if (cur() !== f || f.status === 'busy') return; $('#width').value = want; refine(f); }, 700);
@@ -2795,7 +2822,7 @@ function renderProduct(keepOpts) {
       h += `<div class="field"><label>Material</label>${seg('transparent', [[false, 'Bedruckter Hintergrund'], [true, 'Transparente Folie']])}</div>`;
       if (p.transparent) h += whiteHtml(p);
       if (!p.transparent) h += color('bg', 'Hintergrundfarbe');
-      if (!p.transparent) h += range('bleed', 'Beschnitt (Farbe über die Schnittlinie)', 0, 5, 0.5);
+      h += range('bleed', p.transparent ? 'Beschnitt (Rand über die Schnittlinie, bleibt leer)' : 'Beschnitt (Farbe über die Schnittlinie)', 0, 5, 0.5);
       h += cutName(p)
         ? `<p class="hint">Die Schnittlinie liegt als Sonderfarbe „${esc(cutName(p))}“ im PDF. Zum Selbstplotten (Cricut, Silhouette): „Schnittlinie SVG“.</p>`
         : `<p class="hint">Keine Schnittlinie in der Datei – die Druckerei legt die Kontur selbst an. Zum Selbstplotten gibt es sie trotzdem als „Schnittlinie SVG“.</p>`;
@@ -2840,7 +2867,7 @@ function whiteHtml(p) {
 }
 function setProfile(id) {
   const f = cur(), p = prod(f), pr = profileById(id); if (!p || !pr) return;
-  Object.assign(p, { profile: pr.id, cutName: pr.cut, whiteName: pr.white, bleed: pr.bleed, gap: pr.gap });
+  Object.assign(p, { profile: pr.id, cutName: pr.cut, cutContour: pr.cutContour, whiteName: pr.white, bleed: pr.bleed, gap: pr.gap });
   store.set('profile', pr.id); f._pc = null;
   if (state.view === 'mockup') renderMockup();
   renderProduct(); markDirty(); wizRefresh(); toast(`Druckerei: ${pr.name}`);
@@ -2853,7 +2880,7 @@ function bindProfile(box) {
   if (sv) sv.onclick = () => {
     const n = spotClean(prompt('Name für das Profil (z. B. deine Druckerei):', ''));
     if (!n) return;
-    const x = { id: 'u' + Date.now().toString(36), name: n, cut: cutName(p), white: whiteName(p), bleed: p.bleed, gap: p.gap, note: 'Eigenes Profil' };
+    const x = { id: 'u' + Date.now().toString(36), name: n, cut: p.cutName ?? null, cutContour: p.cutContour, white: whiteName(p), bleed: p.bleed, gap: p.gap, note: 'Eigenes Profil' };
     store.set('profiles', JSON.stringify([...userProfiles(), x])); setProfile(x.id);
   };
   const del = box.querySelector('.profDel');
@@ -2864,7 +2891,7 @@ function bindProfile(box) {
     p.profile = 'eigen'; renderProduct(); markDirty();
   };
   const nm = (sel, key) => { const i = box.querySelector(sel); if (i) i.onchange = () => setDims({ [key]: spotClean(i.value) || null, profile: 'eigen' }); };
-  nm('.cutNm', 'cutName'); nm('.whiteNm', 'whiteName');
+  nm('.cutNm', cutKey(p)); nm('.whiteNm', 'whiteName');
 }
 function renderProdInfo() {
   const f = cur(), el = $('#prodInfo'); if (!el || !prod(f)) return;
