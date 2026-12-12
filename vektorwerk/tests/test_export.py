@@ -143,3 +143,12 @@ def test_print_width_is_motif_width():
     assert 0.2 < r.motif_frac < 0.3
     svg_w = float(re.search(r'width="([\d.]+)cm"', r.svg).group(1))
     assert abs(svg_w * r.motif_frac - 10.0) < 0.05
+
+
+def test_project_meta_order(client):
+    doc = {"name": "Test", "files": [], "order": {"kunde": " Bäckerei Müller ", "auftrag": "A-4711", "menge": "50"}}
+    meta = client.put("/api/projects/auftrag-test", content=json.dumps(doc)).json()
+    assert meta["kunde"] == "Bäckerei Müller" and meta["auftrag"] == "A-4711" and "menge" not in meta
+    listed = next(p for p in client.get("/api/projects").json() if p["id"] == "auftrag-test")
+    assert listed["kunde"] == "Bäckerei Müller"
+    assert "kunde" not in client.put("/api/projects/ohne-auftrag", content=json.dumps({"name": "X", "files": [], "order": "kaputt"})).json()

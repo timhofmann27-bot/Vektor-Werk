@@ -358,6 +358,10 @@ def _store_project(base: Path, pid: str, body: bytes) -> dict:
     meta = {"id": pid, "name": str(doc.get("name") or pid)[:120], "updated": time.time(),
             "files": len(doc["files"]), "autosave": pid == "autosave",
             "thumb": next((x.get("thumb") for x in doc["files"] if isinstance(x, dict) and x.get("thumb")), None)}
+    order = doc.get("order") if isinstance(doc.get("order"), dict) else {}
+    for k in ("kunde", "auftrag"):  # Auftragsdaten für Liste und Suche
+        if isinstance(order.get(k), str) and order[k].strip():
+            meta[k] = order[k].strip()[:80]
     tmp = f.with_suffix(".tmp")
     tmp.write_bytes(body)
     tmp.replace(f)

@@ -313,8 +313,10 @@ dialog header h3{margin:0;font-size:16px}
 .pform input,.pform textarea{width:100%;font:inherit;font-size:14px;color:var(--ink)}
 .pbtns{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px 16px}
 .plist{max-height:60vh;overflow:auto;padding:6px 10px 14px;display:flex;flex-direction:column;gap:4px}
+.psearch{padding:4px 16px 2px}.psearch input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--bg,#fff);color:inherit}
 .pitem{display:flex;gap:12px;align-items:center;padding:8px;border-radius:10px;cursor:pointer}
 .pitem:hover{background:var(--soft)}
+.pitem[hidden]{display:none}
 .pitem img,.pitem .ph{width:46px;height:46px;border-radius:8px;object-fit:contain;background:#fff;border:1px solid var(--line);flex:none}
 .pitem .m{flex:1;min-width:0}
 .pitem .m small{display:block;color:var(--muted);font-size:12px}
@@ -409,6 +411,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
       <div class="seg modesw" id="modeSw" title="Einfach: nur das Nötigste · Profi: alle Regler"><button data-m="simple">Einfach</button><button data-m="pro">Profi</button></div>
       <span class="saved" id="savedInfo"></span>
       <button class="btn sm" id="saveBtn" title="Projekt speichern (Strg+S)">Speichern</button>
+      <button class="btn sm" id="copyBtn" title="Als Kopie unter neuem Namen speichern – das Original bleibt unverändert">Kopie</button>
       <button class="btn sm" id="openBtn">Öffnen</button>
       <button class="btn sm" id="newBtn" title="Neues, leeres Projekt">Neu</button>
     </div>
@@ -806,6 +809,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
 </dialog>
 <dialog id="openDlg">
   <header><h3>Projekt öffnen</h3></header>
+  <div class="psearch"><input id="psearch" type="search" placeholder="Suchen: Projekt, Kunde, Auftrag" aria-label="Projekte durchsuchen" autocomplete="off"></div>
   <div class="plist" id="plist"></div>
   <p class="hint bkhint" id="bkHint"></p>
   <div class="pbtns"><button class="btn sm" id="restoreBtn" title="Projekte aus einer .vektorwerk- oder .zip-Datei wiederherstellen">Sicherung öffnen …</button>
@@ -819,7 +823,7 @@ const $ = s => document.querySelector(s);
 const state = { presets: {}, preset: 'siebdruck', files: [], cur: null, view: 'compare', wipe: 0.5,
                 zoom: 1, pan: {x: 0, y: 0}, shirt: '#ffffff', pantone: [],
                 tool: null, brushCode: null, space: false,
-                projectId: null, dirty: false };
+                projectId: null, dirty: false, order: {} };
 let uid = 0;
 
 // ================================================================ Farbmathe
@@ -1883,7 +1887,7 @@ async function serialize() {
     files.push({ name: f.name, type: f.file.type, image: f.dataUrl, thumb: f.thumb, settings: f.settings, palette: f.palette,
                  merge: f.merge, edits: f.edits, strokes: f.strokes, fixThin: f.fixThin, minMm: f.minMm, product: f.product || null, result: f.result });
   }
-  return { version: 1, name: $('#pname').value.trim() || 'Unbenanntes Projekt', saved: Date.now(),
+  return { version: 1, name: $('#pname').value.trim() || 'Unbenanntes Projekt', saved: Date.now(), order: state.order || {},
            ui: { preset: state.preset, shirt: state.shirt, mockSize: $('#mSize').value, mockSide: $('#mSide').value, mockOff: $('#mOff').value },
            files };
 }
@@ -1904,6 +1908,14 @@ async function saveProject() {
   } catch (e) { alert(e.message); }
 }
 $('#saveBtn').onclick = saveProject;
+// Als Kopie speichern: neue Projekt-ID, das gespeicherte Original bleibt, wie es ist
+$('#copyBtn').onclick = async () => {
+  if (!state.files.length) return toast('Noch keine Motive im Projekt');
+  const name = prompt('Name der Kopie:', `${$('#pname').value.trim() || 'Projekt'} (Kopie)`);
+  if (name === null) return;
+  $('#pname').value = name.trim() || 'Unbenanntes Projekt'; state.projectId = null;
+  await saveProject();
+};
 
 let autoT;
 function markDirty() {
@@ -1934,6 +1946,7 @@ async function loadProject(id) {
     state.files.push(f);
   }
   state.projectId = id === 'autosave' ? (doc.projectId || null) : id;
+  state.order = doc.order && typeof doc.order === 'object' ? doc.order : {};
   $('#pname').value = doc.name || 'Unbenanntes Projekt';
   if (doc.ui) {
     if (doc.ui.preset && state.presets[doc.ui.preset]) setPreset(doc.ui.preset, false);
@@ -2014,7 +2027,7 @@ async function showProjects() {
     const d = document.createElement('div'); d.className = 'pitem';
     d.innerHTML = `${p.thumb ? `<img src="${p.thumb}" alt="">` : '<div class="ph"></div>'}
       <div class="m"><b>${esc(p.autosave ? 'Letzte Sitzung (automatisch gesichert)' : p.name)}</b>
-      <small>${p.autosave ? esc(p.name) + ' · ' : ''}${p.files} Motiv${p.files === 1 ? '' : 'e'} · ${new Date(p.updated * 1000).toLocaleString('de', { dateStyle: 'medium', timeStyle: 'short' })}</small></div>
+      <small>${p.autosave ? esc(p.name) + ' · ' : ''}${[p.kunde, p.auftrag].filter(Boolean).map(x => esc(x) + ' · ').join('')}${p.files} Motiv${p.files === 1 ? '' : 'e'} · ${new Date(p.updated * 1000).toLocaleString('de', { dateStyle: 'medium', timeStyle: 'short' })}</small></div>
       ${p.autosave ? '' : `<button class="ic bk" title="Projekt als Datei sichern">${ICON_SAVE}</button><button class="ic del" title="Projekt löschen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}`;
     d.onclick = async () => {
       if (state.dirty && state.files.length && !confirm('Aktuelle Änderungen sind nicht gespeichert. Trotzdem öffnen?')) return;
@@ -2030,16 +2043,22 @@ async function showProjects() {
       if (state.projectId === p.id) state.projectId = null;
       d.remove();
     };
+    d.dataset.q = [p.name, p.kunde, p.auftrag].filter(Boolean).join(' ').toLowerCase();
     box.append(d);
   }
+  $('#psearch').value = ''; $('#psearch').parentElement.hidden = list.length < 4;
   if (!$('#openDlg').open) $('#openDlg').showModal();
 }
 $('#dlgClose').onclick = () => $('#openDlg').close();
+$('#psearch').oninput = () => {
+  const q = $('#psearch').value.trim().toLowerCase();
+  $('#plist').querySelectorAll('.pitem').forEach(d => { d.hidden = !!q && !d.dataset.q.includes(q); });
+};
 
 $('#newBtn').onclick = () => {
   if (state.dirty && state.files.length && !confirm('Aktuelle Änderungen sind nicht gespeichert. Trotzdem ein neues Projekt beginnen?')) return;
   state.files.forEach(f => URL.revokeObjectURL(f.url));
-  state.files = []; state.cur = null; state.projectId = null; state.dirty = false;
+  state.files = []; state.cur = null; state.projectId = null; state.dirty = false; state.order = {};
   $('#pname').value = 'Unbenanntes Projekt'; $('#savedInfo').textContent = '';
   if (state.tool) setTool(null);
   $('#stage').classList.add('hidden'); $('#empty').classList.remove('hidden');
@@ -2132,7 +2151,7 @@ function proofData(f) {
 }
 let proofFor = null;
 function openProof(f, b) {
-  let last = {}; try { last = JSON.parse(store.get('proof') || '{}'); } catch (e) { /* leer */ }
+  const last = state.order || {};  // Auftragsdaten gehören zum Projekt
   for (const k of ['Kunde', 'Auftrag', 'Menge', 'Notiz']) $('#pf' + k).value = last[k.toLowerCase()] || '';
   proofFor = { f, b }; $('#proofDlg').showModal(); $('#pfKunde').focus();
 }
@@ -2140,7 +2159,8 @@ $('#pfCancel').onclick = () => $('#proofDlg').close();
 $('#pfOk').onclick = () => {
   const { f, b } = proofFor || {}; if (!f) return;
   const form = {}; for (const k of ['Kunde', 'Auftrag', 'Menge', 'Notiz']) form[k.toLowerCase()] = $('#pf' + k).value.trim();
-  store.set('proof', JSON.stringify(form)); $('#proofDlg').close();
+  if (JSON.stringify(form) !== JSON.stringify(state.order || {})) { state.order = form; markDirty(); }
+  $('#proofDlg').close();
   busyBtn(b || $('#pfOk'), async () => {
     const { svg, meta } = proofData(f), name = prod(f) ? fileBase(f) : f.name;
     const fd = new FormData(); fd.append('svg', svg); fd.append('fmt', 'proof'); fd.append('name', name);

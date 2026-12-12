@@ -187,6 +187,11 @@ class Api(filesDir: File, private val version: String = "") {
         val meta = JSONObject().put("id", id).put("name", doc.optString("name", id).ifEmpty { id }.take(120))
             .put("updated", System.currentTimeMillis() / 1000.0).put("files", files.length())
             .put("autosave", id == "autosave").put("thumb", thumb)
+        val order = doc.optJSONObject("order")
+        for (k in listOf("kunde", "auftrag")) {  // Auftragsdaten für Liste und Suche
+            val v = order?.optString(k, "")?.trim() ?: ""
+            if (v.isNotEmpty()) meta.put(k, v.take(80))
+        }
         val tmp = File(projects, "$id.tmp"); tmp.writeText(body)
         if (!tmp.renameTo(File(projects, "$id.json"))) { File(projects, "$id.json").writeText(body); tmp.delete() }
         File(projects, "$id.meta.json").writeText(meta.toString())
