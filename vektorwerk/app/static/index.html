@@ -442,8 +442,8 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
       <h2>Motive<button class="hq" data-help="start" title="Was ist das?">?</button></h2>
       <label class="drop" id="drop">
         <strong>Bilder hierher ziehen</strong>
-        <span class="pconly">oder klicken · </span>PNG, JPG, WEBP
-        <input type="file" id="pick" accept="image/*" multiple hidden>
+        <span class="pconly">oder klicken · </span>PNG, JPG, PDF, SVG, HEIC
+        <input type="file" id="pick" accept="image/*,.svg,.pdf,.ai,.heic,.heif,application/pdf" multiple hidden>
       </label>
       <button class="btn" id="motWiz" style="width:100%;margin-top:8px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M20 12.5V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h7.5"/><path d="M20 12.5 12.5 20c0-4 .5-7.5 7.5-7.5Z"/></svg>Sticker erstellen – Schritt für Schritt</button>
       <div class="files" id="files"></div>
@@ -1006,10 +1006,59 @@ function newFile(file, name) {
            hist: [], fut: [], paint: null };
 }
 
-function addFiles(list) {
-  const imgs = [...list].filter(f => f.type.startsWith('image/'));
+// Kundendateien: SVG rendert der Browser selbst, PDF/AI/HEIC wandelt der Server (bzw. die App) in ein PNG
+function inKind(file) {
+  const n = (file.name || '').toLowerCase(), t = file.type || '';
+  if (t === 'image/svg+xml' || n.endsWith('.svg')) return 'svg';
+  if (t === 'application/pdf' || /\.(pdf|ai)$/.test(n) || /image\/hei[cf]/.test(t) || /\.hei[cf]$/.test(n)) return 'server';
+  if (/\.(eps|ps)$/.test(n) || t === 'application/postscript') return 'eps';
+  if (t.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/.test(n)) return 'image';
+  return null;
+}
+const targetPx = () => Math.round(Math.max(2000, Math.min(5000, (+$('#width').value || 28) / 2.54 * 300)));
+async function svgToPng(file) {
+  const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml'), root = doc.documentElement;
+  if (root.nodeName !== 'svg' || doc.querySelector('parsererror')) throw new Error('SVG lässt sich nicht lesen');
+  let vb = (root.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+  if (vb.length !== 4 || !(vb[2] > 0 && vb[3] > 0)) {
+    const w = parseFloat(root.getAttribute('width')), h = parseFloat(root.getAttribute('height'));
+    if (!(w > 0 && h > 0)) return null;  // ohne Größenangabe: der Server rendert
+    vb = [0, 0, w, h]; root.setAttribute('viewBox', vb.join(' '));
+  }
+  const t = targetPx(), k = t / Math.max(vb[2], vb[3]), W = Math.max(1, Math.round(vb[2] * k)), H = Math.max(1, Math.round(vb[3] * k));
+  root.setAttribute('width', W); root.setAttribute('height', H);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image(); img.src = url;
+    await img.decode().catch(() => { throw new Error('SVG lässt sich nicht anzeigen'); });
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(img, 0, 0, W, H);
+    return await new Promise(res => c.toBlob(res, 'image/png'));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function serverPng(file) {
+  const fd = new FormData(); fd.append('file', file); fd.append('width_cm', $('#width').value || 28);
+  const r = await fetch('/api/rasterize', { method: 'POST', body: fd });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Datei konnte nicht gelesen werden');
+  return r.blob();
+}
+async function addFiles(list) {
+  const imgs = [], bad = [];
+  const files = [...list], slow = files.some(f => ['svg', 'server'].includes(inKind(f)));
+  if (slow) toast('Datei wird gelesen …');
+  for (const file of files) {
+    const kind = inKind(file), base = (file.name || 'motiv').replace(/\.[^.]+$/, '');
+    try {
+      if (kind === 'image') { imgs.push([file, base]); continue; }
+      if (kind === 'eps') throw new Error('EPS geht nicht – bitte als PDF, SVG oder PNG speichern');
+      if (!kind) throw new Error('kein Bild, PDF, SVG oder HEIC');
+      const blob = (kind === 'svg' && await svgToPng(file)) || await serverPng(file);
+      imgs.push([new File([blob], base + '.png', { type: 'image/png' }), base]);
+    } catch (e) { bad.push(`${file.name || 'Datei'}: ${e.message}`); }
+  }
+  if (bad.length) alert('Nicht geladen:\n' + bad.join('\n'));
   if (!imgs.length) return;
-  const added = imgs.map(file => newFile(file, (file.name || 'motiv').replace(/\.[^.]+$/, '')));
+  const added = imgs.map(([file, base]) => newFile(file, base));
   state.files.push(...added);
   select(added[0].id);
   if (isMobile()) setTab('preview');
@@ -3104,7 +3153,7 @@ function renderWiz() {
     if (f && f.status === 'busy') h = `<div class="wpick" style="cursor:default"><div class="spinner"></div><b>Dein Bild wird vektorisiert …</b><span class="hint">Einen Moment, gleich geht es weiter.</span></div>`;
     else if (has) h = `<div class="wmotif"><img src="${f.url}" alt=""><div class="m"><b>${esc(f.name)}</b><div class="hint">Aus diesem Motiv wird der Sticker.</div></div></div>
       <div class="wrow"><button class="btn" id="wzPick">Anderes Bild wählen</button></div>`;
-    else h = `<button class="wpick" id="wzPick">${UPLOAD_ICON}<b>Bild auswählen</b><span class="hint">PNG, JPG oder WEBP – am besten ein Logo oder eine Grafik</span></button>`;
+    else h = `<button class="wpick" id="wzPick">${UPLOAD_ICON}<b>Bild auswählen</b><span class="hint">PNG, JPG, PDF, SVG oder HEIC – am besten ein Logo oder eine Grafik</span></button>`;
     if (f && f.status === 'err') h += `<div class="warn" style="margin-top:10px">⚠ ${esc(f.error)}</div>`;
     h += `<p class="hint" style="margin-top:12px">Die App wandelt das Bild automatisch in eine saubere Vektordatei um – du musst nichts einstellen.</p>`;
   } else if (!has || !p) {

@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, "..", "vektorwerk"))  # noqa: F821 (SPECPATH setzt PyInstaller)
 LOGO = os.path.abspath(os.path.join(SPECPATH, "..", "docs", "logo.png"))  # noqa: F821
@@ -28,13 +28,18 @@ else:
 
 datas = [(os.path.join(ROOT, "app", "static"), os.path.join("app", "static"))]
 datas += collect_data_files("cairosvg") + collect_data_files("cairocffi")
-for pkg in ("cairosvg", "cairocffi", "fastapi", "pydantic", "uvicorn", "starlette", "python-multipart", "mcp"):
+# Kundendateien: pdfium (PDF/AI) bringt libpdfium + version.json mit, pillow-heif (HEIC) libheif
+datas += collect_data_files("pypdfium2") + collect_data_files("pypdfium2_raw")
+binaries += collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("pillow_heif")
+for pkg in ("cairosvg", "cairocffi", "fastapi", "pydantic", "uvicorn", "starlette", "python-multipart", "mcp",
+            "pypdfium2", "pillow_heif"):
     try:
         datas += copy_metadata(pkg)
     except Exception:
         pass
 
-hiddenimports = ["app", "app.main", "app.engine", "app.export", "app.pdfvec", "app.product", "app.mcp_server"]
+hiddenimports = ["app", "app.main", "app.engine", "app.export", "app.pdfvec", "app.product", "app.mcp_server", "app.rasterize",
+                 "pypdfium2", "pypdfium2_raw", "pypdfium2_cfg", "pillow_heif"]
 hiddenimports += collect_submodules("mcp", filter=lambda n: not n.startswith(("mcp.cli", "mcp.os")))
 hiddenimports += collect_submodules("uvicorn") + ["multipart", "python_multipart"]
 

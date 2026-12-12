@@ -21,6 +21,11 @@ curl -sf -F "svg=<packaging/smoke.svg" -F fmt=proof -F 'meta={"title":"Test"}' "
 head -c 4 "$T/out.pdf" | grep -q '%PDF'
 head -c 4 "$T/proof.pdf" | grep -q '%PDF'
 head -c 8 "$T/out.png" | grep -q 'PNG'
+# Kundendateien: PDF (pdfium) und HEIC (libheif) als PNG
+curl -sf -F "file=@$T/out.pdf" -F width_cm=5 "$URL/api/rasterize" -o "$T/r_pdf.png"
+curl -sf -F "file=@packaging/smoke.heic" "$URL/api/rasterize" -o "$T/r_heic.png"
+head -c 8 "$T/r_pdf.png" | grep -q 'PNG'
+head -c 8 "$T/r_heic.png" | grep -q 'PNG'
 curl -sf "$URL/" -o "$T/index.html"
 grep -q "Vektorwerk" "$T/index.html"
 # MCP über stdio: Windows hat dafür Vektorwerk-MCP.exe (mit Konsole), sonst dasselbe Programm mit --mcp

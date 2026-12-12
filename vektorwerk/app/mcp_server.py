@@ -34,6 +34,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import __version__
 from . import product as P
 from .engine import PRESETS, WORK, Options, vectorize
+from .rasterize import RasterError, ensure_raster, sniff
 from .export import PROOF_SUFFIX, SUFFIX, FilmError, convert, proof_pdf, safe_name
 
 MAX_IN = 20 * 1024 * 1024
@@ -152,6 +153,12 @@ def _load(bild: str | None, bild_base64: str | None, dateiname: str | None) -> t
         raise Fehler("Bitte bild (Pfad oder https-Adresse) oder bild_base64 angeben.")
     if len(data) > (2 * MAX_IN if src else MAX_IN):
         raise Fehler("Bild zu groß.")
+    if sniff(data):  # Kundendateien: PDF (auch .ai), SVG, HEIC → Pixelbild
+        try:
+            with WORK:
+                data = ensure_raster(data)
+        except RasterError as e:
+            raise Fehler(str(e)) from e
     return data, safe_name(Path(name).stem)[:80] or "motiv", src
 
 

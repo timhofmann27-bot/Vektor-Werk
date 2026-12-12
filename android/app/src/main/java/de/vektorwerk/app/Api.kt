@@ -17,7 +17,7 @@ import java.util.zip.ZipOutputStream
  * Gleiche Endpunkte wie der PC-Server (vektorwerk/app/main.py), nur ohne HTTP:
  * die Weboberfläche ruft sie über die JavaScript-Brücke auf (siehe android-bridge.js).
  */
-class Api(filesDir: File, private val version: String = "") {
+class Api(private val filesDir: File, private val version: String = "") {
 
     class Request(val method: String, val path: String, val fields: Map<String, String>,
                   val files: Map<String, ByteArray>, val body: String?)
@@ -49,6 +49,7 @@ class Api(filesDir: File, private val version: String = "") {
             path == "/api/info" && r.method == "GET" -> json(JSONObject().put("version", version).put("platform", "android"))
             path == "/api/ping" -> json(JSONObject().put("ok", true))
             path == "/api/vectorize" && r.method == "POST" -> vectorize(r)
+            path == "/api/rasterize" && r.method == "POST" -> rasterize(r)
             path == "/api/export" && r.method == "POST" -> export(r)
             path == "/api/zip" && r.method == "POST" -> zip(r)
             path == "/api/projects" && r.method == "GET" -> listProjects()
@@ -109,6 +110,17 @@ class Api(filesDir: File, private val version: String = "") {
             throw HttpError(400, e.message ?: "Ungültige Eingabe.")
         }
         return json(Engine.resultJson(res))
+    }
+
+    /** Kundendatei (PDF/AI, HEIC) → PNG; danach geht sie wie ein normales Bild weiter. */
+    private fun rasterize(r: Request): Response {
+        val data = r.files["file"] ?: throw HttpError(400, "Datei fehlt.")
+        if (data.size > 40 * 1024 * 1024) throw HttpError(413, "Datei zu groß (max. 40 MB).")
+        val width = (dbl(r.fields["width_cm"]) ?: 28.0).coerceIn(1.0, 200.0)
+        val png = try { Raster.toPng(data, width, File(filesDir, "tmp")) } catch (e: Raster.RasterError) {
+            throw HttpError(415, e.message ?: "Datei konnte nicht gelesen werden.")
+        }
+        return Response(200, "image/png", bytes = png)
     }
 
     // ------------------------------------------------------------ Export

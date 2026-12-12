@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .engine import PRESETS, WORK as _WORK, Options, vectorize
+from .rasterize import RasterError, to_png
 from .export import PROOF_SUFFIX, SUFFIX, FilmError, build_zip, convert, film_opts, png_dpi, proof_pdf, safe_name
 
 STATIC = Path(__file__).parent / "static"
@@ -134,6 +135,22 @@ def _json_list(raw: str | None, kind, name: str, max_len: int = 64):
         return [kind(v) for v in val]
     except Exception as e:
         raise HTTPException(400, f"Ungültiger Parameter „{name}“.") from e
+
+
+@app.post("/api/rasterize")
+def api_rasterize(file: UploadFile = File(...), width_cm: float = Form(28.0)) -> Response:
+    """Kundendatei (PDF/AI, SVG, HEIC) → PNG; danach geht sie wie ein normales Bild weiter."""
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "Datei zu groß (max. 40 MB).")
+    try:
+        with _WORK:  # pdfium ist nicht threadsicher
+            png, _ = to_png(data, max(1.0, min(float(width_cm), 200.0)))
+    except RasterError as e:
+        raise HTTPException(415, str(e)) from e
+    except Exception as e:
+        raise HTTPException(500, f"Datei konnte nicht gelesen werden: {e}") from e
+    return Response(png, media_type="image/png")
 
 
 @app.post("/api/vectorize")

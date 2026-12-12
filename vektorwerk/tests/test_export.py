@@ -179,3 +179,32 @@ def test_films_too_big_is_422(client):
     assert r.status_code == 422 and "passt mit Passkreuzen nicht auf A4" in r.json()["detail"]
     r = client.post("/api/export", data={"svg": _films_svg(), "fmt": "films", "name": "t", "width_cm": "25", "film": "{kaputt"})
     assert r.status_code == 400
+
+
+def test_rasterize_pdf_cropped_to_content():
+    import cairosvg
+    from app.rasterize import to_png
+    # A4-Seite mit kleinem Rechteck 40 × 20 mm → zugeschnitten, längste Seite ≥ 2000 px, Seitenverhältnis 2:1
+    a4 = ('<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">'
+          '<rect x="30" y="200" width="40" height="20" fill="#C8102E"/></svg>')
+    png, kind = to_png(cairosvg.svg2pdf(bytestring=a4.encode()), 10)
+    im = Image.open(io.BytesIO(png))
+    assert kind == "pdf" and im.mode == "RGBA" and max(im.size) >= 2000
+    assert im.size[0] / im.size[1] == pytest.approx(2, rel=0.05)  # plus schmaler Rand um den Inhalt
+
+
+def test_rasterize_heic_svg_and_errors(client):
+    from app.rasterize import RasterError, to_png
+    heic = (Path(__file__).parents[2] / "packaging" / "smoke.heic").read_bytes()
+    png, kind = to_png(heic)
+    assert kind == "heic" and Image.open(io.BytesIO(png)).size == (64, 64)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><rect width="10" height="5"/>' \
+          b'<image href="file:///etc/passwd" width="1" height="1"/></svg>'
+    png, kind = to_png(svg, 10)
+    assert kind == "svg" and Image.open(io.BytesIO(png)).size == (2000, 1000)
+    with pytest.raises(RasterError, match="EPS"):
+        to_png(b"%!PS-Adobe-3.0 EPSF-3.0\n")
+    r = client.post("/api/rasterize", files={"file": ("x.png", b"\x89PNG\r\n\x1a\nxxxx", "image/png")})
+    assert r.status_code == 415
+    r = client.post("/api/rasterize", files={"file": ("x.heic", heic, "image/heic")})
+    assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
