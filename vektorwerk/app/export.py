@@ -398,6 +398,188 @@ def proof_pdf(svg: str, meta: dict, name: str) -> bytes:
     return cairosvg.svg2pdf(bytestring=page.encode("utf-8"))
 
 
+# ---------------------------------------------------------------- Plotter (Flex/Flock) und DXF
+def _seg_mm(svg: str, width_cm: float, roles=("color",)):
+    """Ebenen als Segmentlisten in mm (y nach unten): [(Bezeichnung, Hex, [Pfad, …])], Breite, Höhe."""
+    vb, groups = _parse(svg)
+    if not groups and "cut" in roles:  # reine Schnittlinie: _parse lässt data-role="cut" weg
+        root = ET.fromstring(svg.encode("utf-8"))
+        groups = [g for g in root.iter(f"{{{SVG_NS}}}g") if g.get("data-role") == "cut"]
+    w = width_cm * 10.0
+    k = w / vb[2]
+    out = []
+    for lab, g in zip(_labels(groups), groups):
+        if (g.get("data-role") or "color") not in roles:
+            continue
+        paths = []
+        for el in g.iter(f"{{{SVG_NS}}}path"):
+            if not el.get("d"):
+                continue
+            segs = []
+            for op, v in pdfvec.parse_path(el.get("d")):
+                segs.append((op, tuple((c - vb[0]) * k if i % 2 == 0 else (c - vb[1]) * k for i, c in enumerate(v))))
+            paths.append(segs)
+        if paths:
+            label = (g.get("data-spot") or "CutContour") if g.get("data-role") == "cut" else lab[0]
+            out.append((label, (g.get("data-color") or "#000000").upper(), paths))
+    return out, w, vb[3] * k
+
+
+def _flatten(segs, tol: float = 0.05) -> list[list[tuple[float, float]]]:
+    """Kurven als Polygone (Abweichung ≈ tol mm); je Teilpfad eine Punktliste."""
+    polys, cur, x, y = [], [], 0.0, 0.0
+    for op, v in segs:
+        if op == "M":
+            if len(cur) > 1:
+                polys.append(cur)
+            cur, (x, y) = [(v[0], v[1])], (v[0], v[1])
+        elif op == "L":
+            cur.append((v[0], v[1]))
+            x, y = v[0], v[1]
+        elif op == "C":
+            x1, y1, x2, y2, x3, y3 = v
+            d = abs(x1 - x) + abs(y1 - y) + abs(x2 - x1) + abs(y2 - y1) + abs(x3 - x2) + abs(y3 - y2)
+            n = max(2, min(64, int((d / tol) ** 0.5) + 1))
+            for i in range(1, n + 1):
+                t = i / n
+                u = 1 - t
+                cur.append((u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+                            u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3))
+            x, y = x3, y3
+        elif op == "Z":
+            if len(cur) > 1:
+                polys.append(cur)
+            cur = [cur[0]] if cur else []
+    if len(cur) > 1:
+        polys.append(cur)
+    return polys
+
+
+def _dxf(entities: list[tuple[str, list[tuple[float, float]], bool]]) -> bytes:
+    """DXF R12 (mm): je Polygon eine POLYLINE auf ihrer Ebene. Liest fast jede Schneidesoftware."""
+    o = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "9", "$INSUNITS", "70", "4",
+         "9", "$MEASUREMENT", "70", "1", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+    for layer, pts, closed in entities:
+        o += ["0", "POLYLINE", "8", layer, "66", "1", "10", "0", "20", "0", "30", "0", "70", "1" if closed else "0"]
+        for px, py in pts:
+            o += ["0", "VERTEX", "8", layer, "10", f"{px:.3f}", "20", f"{py:.3f}", "30", "0"]
+        o += ["0", "SEQEND", "8", layer]
+    o += ["0", "ENDSEC", "0", "EOF"]
+    return ("\r\n".join(o) + "\r\n").encode("ascii")
+
+
+def _closed(poly) -> bool:
+    return len(poly) > 2 and abs(poly[0][0] - poly[-1][0]) < 1e-6 and abs(poly[0][1] - poly[-1][1]) < 1e-6
+
+
+def svg_to_dxf(svg: str, width_cm: float, mirror: bool = False) -> bytes:
+    """Alle Ebenen (auch eine Schnittlinie) als DXF in mm, y nach oben."""
+    layers, w, h = _seg_mm(svg, width_cm, ("color", "cut", "underbase", "white", "bg", "border"))
+    if not layers:
+        raise ValueError("Keine Pfade im SVG.")
+    ents = []
+    for lab, hexc, paths in layers:
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", lab if lab in ("CutContour", "cutkontur", "kiss_cut", "Thru-cut", "Kiss-cut")
+                      or not lab.startswith("Farbe") else f"{lab}_{hexc[1:]}")[:31]
+        for segs in paths:
+            for poly in _flatten(segs):
+                pts = [((w - px) if mirror else px, h - py) for px, py in poly]
+                closed = _closed(pts)
+                ents.append((name, pts[:-1] if closed else pts, closed))
+    return _dxf(ents)
+
+
+PLOT_GAP = 3.0    # mm Entgitterrahmen bzw. Passermarken → Motiv
+MARK = 6.0        # mm Passermarke (Plus-Form)
+
+
+def _plus(cx: float, cy: float) -> list[tuple[float, float]]:
+    a, b = MARK / 2, 0.6
+    return [(cx - b, cy - a), (cx + b, cy - a), (cx + b, cy - b), (cx + a, cy - b), (cx + a, cy + b), (cx + b, cy + b),
+            (cx + b, cy + a), (cx - b, cy + a), (cx - b, cy + b), (cx - a, cy + b), (cx - a, cy - b), (cx - b, cy - b)]
+
+
+def plot_opts(raw) -> dict:
+    o = raw if isinstance(raw, dict) else {}
+    return {"mirror": o.get("mirror") is not False, "frame": o.get("frame") is not False, "marks": o.get("marks") is not False}
+
+
+def plotter_zip(svg: str, name: str, width_cm: float, mirror: bool = True, frame: bool = True, marks: bool = True) -> bytes:
+    """Flex/Flock: je Folienfarbe eine SVG- und eine DXF-Datei zum Schneiden, alle mit gleichem Rahmen und gleichen
+    Passermarken (so liegen die Farben beim Pressen genau übereinander)."""
+    layers, w, h = _seg_mm(svg, width_cm)
+    if not layers:
+        raise ValueError("Keine Farbebenen im SVG.")
+    flat = [(lab, hexc, paths, [p for segs in paths for p in _flatten(segs)]) for lab, hexc, paths in layers]
+    xs = [x for *_, polys in flat for p in polys for x, _ in p]
+    ys = [y for *_, polys in flat for p in polys for _, y in p]
+    bx0, by0, bx1, by1 = min(xs), min(ys), max(xs), max(ys)
+    extra = []
+    if marks:  # drei Marken (asymmetrisch, damit die Lage eindeutig ist)
+        o = PLOT_GAP + MARK / 2
+        extra += [_plus(bx0 - o, by0 - o), _plus(bx1 + o, by0 - o), _plus(bx0 - o, by1 + o)]
+    fx0, fy0, fx1, fy1 = bx0, by0, bx1, by1
+    for p in extra:
+        fx0, fy0 = min(fx0, *(x for x, _ in p)), min(fy0, *(y for _, y in p))
+        fx1, fy1 = max(fx1, *(x for x, _ in p)), max(fy1, *(y for _, y in p))
+    fx0, fy0, fx1, fy1 = fx0 - PLOT_GAP, fy0 - PLOT_GAP, fx1 + PLOT_GAP, fy1 + PLOT_GAP
+    rect = [(fx0, fy0), (fx1, fy0), (fx1, fy1), (fx0, fy1)]
+    M = 2.0  # mm Rand der Datei
+    pw, ph = fx1 - fx0 + 2 * M, fy1 - fy0 + 2 * M
+
+    def tx(x, y):  # Dateikoordinaten (mm, y nach unten), ggf. gespiegelt
+        x = x - fx0 + M
+        return (pw - x if mirror else x), y - fy0 + M
+
+    def svg_path(segs):
+        out = []
+        for op, v in segs:
+            pts = [tx(v[i], v[i + 1]) for i in range(0, len(v), 2)]
+            out.append(op + " ".join(f"{px:.3f} {py:.3f}" for px, py in pts))
+        return "".join(out)
+
+    def poly_d(pts):
+        return "M" + "L".join(f"{px:.3f} {py:.3f}" for px, py in (tx(*q) for q in pts)) + "Z"
+
+    size = f"{w / 10:.1f} × {h / 10:.1f} cm".replace(".", ",")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, (lab, hexc, paths, polys) in enumerate(flat, 1):
+            fname = safe_name(f"{name}_{i}_{lab}_{hexc[1:]}").replace(" ", "_")
+            parts = [f'<g id="Schnitt" fill="{hexc}" fill-rule="evenodd">' + "".join(f'<path d="{svg_path(sg)}"/>' for sg in paths) + "</g>"]
+            if extra:
+                parts.append(f'<g id="Passermarken" fill="{hexc}">' + "".join(f'<path d="{poly_d(p)}"/>' for p in extra) + "</g>")
+            if frame:
+                parts.append(f'<g id="Entgitterrahmen" fill="none" stroke="#000000" stroke-width="0.1"><path d="{poly_d(rect)}"/></g>')
+            z.writestr(f"{fname}.svg",
+                       f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="{SVG_NS}" width="{pw:.2f}mm" height="{ph:.2f}mm" '
+                       f'viewBox="0 0 {pw:.3f} {ph:.3f}">\n<!-- Vektorwerk Plotterdatei: {escape(lab)} {hexc}, {size}'
+                       f'{", gespiegelt" if mirror else ""} -->\n' + "\n".join(parts) + "\n</svg>\n")
+            ents = []
+            for poly in polys:
+                pts = [tx(*q) for q in poly]
+                closed = _closed(pts)
+                ents.append(("Schnitt", [(px, ph - py) for px, py in (pts[:-1] if closed else pts)], closed))
+            ents += [("Passermarken", [(px, ph - py) for px, py in (tx(*q) for q in p)], True) for p in extra]
+            if frame:
+                ents.append(("Entgitterrahmen", [(px, ph - py) for px, py in (tx(*q) for q in rect)], True))
+            z.writestr(f"{fname}.dxf", _dxf(ents))
+        z.writestr("LIESMICH.txt", "\r\n".join([
+            f"Vektorwerk – Plotterdateien für {name} ({size})",
+            "",
+            f"Je Folienfarbe eine Datei (SVG und DXF, Maße in mm). {len(flat)} Farbe(n).",
+            "Gespiegelt: ja – Flex/Flock wird mit der Klebeseite nach oben geschnitten." if mirror else
+            "Gespiegelt: nein – vor dem Schneiden in der Plotter-Software spiegeln!",
+            "Entgitterrahmen: 3 mm um Motiv und Passermarken – erleichtert das Entgittern." if frame else "",
+            "Passermarken: drei Kreuze an denselben Stellen in allen Farben. Beim Pressen die Kreuze der Farben"
+            " übereinanderlegen, dann sitzt alles genau." if marks else "",
+            "",
+            "Mindeststrich: Flex ab etwa 1 mm, Flock ab etwa 1,5 mm – feinere Linien lösen sich beim Entgittern.",
+            "Beim Pressen: hellere Farben zuerst, dunklere darüber. Folie nur kurz vorpressen, erst die letzte Farbe voll.",
+        ]).encode("utf-8"))
+    return buf.getvalue()
+
+
 def film_opts(raw) -> dict:
     """Filmoptionen aus dem Formular ({"paper": "a4", "mirror": true, "bar": true}); Unbekanntes wird ignoriert."""
     o = raw if isinstance(raw, dict) else {}
@@ -405,7 +587,8 @@ def film_opts(raw) -> dict:
     return {"paper": paper, "mirror": o.get("mirror") is True, "bar": o.get("bar") is not False}
 
 
-def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv", film: dict | None = None) -> tuple[bytes, str]:
+def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv", film: dict | None = None,
+            plot: dict | None = None) -> tuple[bytes, str]:
     raw = svg.encode("utf-8")
     if fmt == "svg":
         return raw, "image/svg+xml"
@@ -417,10 +600,15 @@ def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv", film: dict
         return to_png(svg, width_cm), "image/png"
     if fmt == "films":
         return films_pdf(svg, name, width_cm, **film_opts(film)), "application/pdf"
+    if fmt == "dxf":
+        return svg_to_dxf(svg, width_cm), "application/dxf"
+    if fmt == "plotter":
+        return plotter_zip(svg, name, width_cm, **plot_opts(plot)), "application/zip"
     raise ValueError("Unbekanntes Format.")
 
 
-SUFFIX = {"svg": ".svg", "pdf": ".pdf", "eps": ".eps", "png": ".png", "films": "_Filme.pdf"}
+SUFFIX = {"svg": ".svg", "pdf": ".pdf", "eps": ".eps", "png": ".png", "films": "_Filme.pdf", "dxf": ".dxf",
+          "plotter": "_Plotter.zip"}
 PROOF_SUFFIX = "_Freigabe.pdf"
 _SAFE = re.compile(r"[^\w.\- ]+")
 
@@ -429,7 +617,7 @@ def safe_name(name: str) -> str:
     return _SAFE.sub("_", name).strip() or "motiv"
 
 
-def build_zip(items: list[dict], formats: list[str], film: dict | None = None) -> bytes:
+def build_zip(items: list[dict], formats: list[str], film: dict | None = None, plot: dict | None = None) -> bytes:
     buf = io.BytesIO()
     used: set[str] = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -440,12 +628,13 @@ def build_zip(items: list[dict], formats: list[str], film: dict | None = None) -
                 folder, k = f"{base}_{k}", k + 1
             used.add(folder)
             for fmt in formats:
-                if fmt == "films" and it.get("textil") is False:  # Filme nur für Shirt-Motive
+                if fmt in ("films", "plotter") and it.get("textil") is False:  # Filme/Plotter nur für Shirt-Motive
                     continue
-                body, _ = convert(it["svg"], fmt, float(it.get("width_cm", 28)), base, film)
+                body, _ = convert(it["svg"], fmt, float(it.get("width_cm", 28)), base, film, plot)
                 z.writestr(f"{folder}/{base}{SUFFIX[fmt]}", body)
             cut = it.get("cut_svg")
             if isinstance(cut, str) and cut.strip():  # nur Schnittlinie, für Schneideplotter
                 z.writestr(f"{folder}/{base}_Schnittlinie.svg", cut.encode("utf-8"))
                 z.writestr(f"{folder}/{base}_Schnittlinie.pdf", convert(cut, "pdf", float(it.get("width_cm", 28)), base)[0])
+                z.writestr(f"{folder}/{base}_Schnittlinie.dxf", svg_to_dxf(cut, float(it.get("width_cm", 28))))
     return buf.getvalue()

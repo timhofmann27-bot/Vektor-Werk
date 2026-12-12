@@ -137,7 +137,7 @@ class Api(private val filesDir: File, private val version: String = "") {
         }
         if (fmt !in Exporter.SUFFIX) throw HttpError(400, "Unbekanntes Format.")
         val width = (dbl(r.fields["width_cm"]) ?: 28.0).coerceIn(1.0, 200.0)
-        val body = try { Exporter.convert(svg, fmt, width, base, filmArg(r)) } catch (e: Exporter.FilmError) {
+        val body = try { Exporter.convert(svg, fmt, width, base, filmArg(r), jsonArg(r, "plot")) } catch (e: Exporter.FilmError) {
             throw HttpError(422, e.message ?: "Passt nicht aufs Papier.")
         } catch (e: Exception) {
             throw HttpError(500, "Export fehlgeschlagen: ${e.message}")
@@ -147,8 +147,9 @@ class Api(private val filesDir: File, private val version: String = "") {
         return Response(200, Exporter.MIME.getValue(fmt), bytes = body, headers = headers)
     }
 
-    private fun filmArg(r: Request): JSONObject? = r.fields["film"]?.takeIf { it.isNotBlank() }?.let {
-        try { JSONObject(it) } catch (_: Exception) { throw HttpError(400, "Ungültige Filmoptionen.") }
+    private fun filmArg(r: Request): JSONObject? = jsonArg(r, "film")
+    private fun jsonArg(r: Request, k: String): JSONObject? = r.fields[k]?.takeIf { it.isNotBlank() }?.let {
+        try { JSONObject(it) } catch (_: Exception) { throw HttpError(400, "Ungültige Optionen ($k).") }
     }
 
     /** Header sind in JS nur Latin-1: ASCII-Ersatz plus echter Name als filename* (RFC 5987). */
@@ -165,12 +166,12 @@ class Api(private val filesDir: File, private val version: String = "") {
         try {
             items = JSONArray(r.fields["items"] ?: "")
             val f = JSONArray(r.fields["formats"] ?: "")
-            formats = (0 until f.length()).map { f.getString(it) }.filter { it in Exporter.SUFFIX }
+            formats = (0 until f.length()).map { f.getString(it) }.filter { it in Exporter.SUFFIX && it != "dxf" }
             require(items.length() > 0 && formats.isNotEmpty())
         } catch (_: Exception) { throw HttpError(400, "Ungültige Anfrage.") }
         if (items.length() > 50) throw HttpError(413, "Höchstens 50 Motive pro ZIP.")
         val film = filmArg(r)
-        val body = try { Exporter.zip(items, formats, film) } catch (e: Exporter.FilmError) {
+        val body = try { Exporter.zip(items, formats, film, jsonArg(r, "plot")) } catch (e: Exporter.FilmError) {
             throw HttpError(422, e.message ?: "Passt nicht aufs Papier.")
         } catch (e: Exception) { throw HttpError(500, "ZIP fehlgeschlagen: ${e.message}") }
         return Response(200, "application/zip", bytes = body,

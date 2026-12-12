@@ -208,3 +208,57 @@ def test_rasterize_heic_svg_and_errors(client):
     assert r.status_code == 415
     r = client.post("/api/rasterize", files={"file": ("x.heic", heic, "image/heic")})
     assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
+
+
+def _dxf_polys(data: bytes) -> list[tuple[str, list[tuple[float, float]]]]:
+    t = data.decode("ascii").split("\r\n")
+    out, i = [], 0
+    while i < len(t) - 1:
+        if t[i] == "0" and t[i + 1] == "POLYLINE":
+            layer, pts = t[i + 3], []
+            i += 2
+            while not (t[i] == "0" and t[i + 1] == "SEQEND"):
+                if t[i] == "0" and t[i + 1] == "VERTEX":
+                    pts.append((float(t[i + 5]), float(t[i + 7])))
+                i += 2
+            out.append((layer, pts))
+        i += 2
+    return out
+
+
+def test_plotter_zip_layers_frame_marks(client):
+    svg = _films_svg()
+    r = client.post("/api/export", data={"svg": svg, "fmt": "plotter", "name": "logo", "width_cm": "20",
+                                         "plot": json.dumps({"mirror": True})})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = z.namelist()
+    assert "LIESMICH.txt" in names and len([n for n in names if n.endswith(".dxf")]) == 4
+    assert len([n for n in names if n.endswith(".svg")]) == 4
+    frames, marks = set(), set()
+    for n in names:
+        if n.endswith(".dxf"):
+            polys = _dxf_polys(z.read(n))
+            assert {p[0] for p in polys} == {"Schnitt", "Passermarken", "Entgitterrahmen"}
+            frames.add(tuple(next(p[1] for p in polys if p[0] == "Entgitterrahmen")))
+            marks.add(tuple(tuple(p[1]) for p in polys if p[0] == "Passermarken"))
+    assert len(frames) == 1 and len(marks) == 1  # in allen Farben an derselben Stelle
+    assert "Flock ab etwa 1,5 mm" in z.read("LIESMICH.txt").decode()
+    r = client.post("/api/export", data={"svg": svg, "fmt": "plotter", "name": "logo", "width_cm": "20",
+                                         "plot": json.dumps({"frame": False, "marks": False})})
+    polys = _dxf_polys(zipfile.ZipFile(io.BytesIO(r.content)).read(names[1] if names[1].endswith(".dxf") else names[0]))
+    assert {p[0] for p in polys} == {"Schnitt"}
+
+
+def test_cut_dxf_matches_end_format():
+    from app import product as P
+    from app.export import svg_to_dxf
+    fix = json.loads((Path(__file__).parent / "fixtures" / "ui_compose.json").read_text())
+    case = fix["cases"][0]["product"]
+    c = P.compose(fix["svg"], case)
+    polys = _dxf_polys(svg_to_dxf(c.cut_svg, c.width_cm))
+    assert {p[0] for p in polys} == {c.cut_name}
+    xs = [x for _, pts in polys for x, _ in pts]
+    ys = [y for _, pts in polys for _, y in pts]
+    assert max(xs) - min(xs) == pytest.approx(c.end_mm[0], abs=0.2)
+    assert max(ys) - min(ys) == pytest.approx(c.end_mm[1], abs=0.2)

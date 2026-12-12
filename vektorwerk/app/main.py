@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from . import __version__
 from .engine import PRESETS, WORK as _WORK, Options, vectorize
 from .rasterize import RasterError, to_png
-from .export import PROOF_SUFFIX, SUFFIX, FilmError, build_zip, convert, film_opts, png_dpi, proof_pdf, safe_name
+from .export import PROOF_SUFFIX, SUFFIX, FilmError, build_zip, convert, film_opts, plot_opts, png_dpi, proof_pdf, safe_name
 
 STATIC = Path(__file__).parent / "static"
 PROJECTS = Path(os.environ.get("VEKTORWERK_PROJECTS") or Path(__file__).resolve().parent.parent / "projekte")
@@ -259,7 +259,15 @@ def _film_arg(raw: str) -> dict:
         raise HTTPException(400, "Ungültige Filmoptionen.") from e
 
 
-def _export_sync(svg: str, fmt: str, base: str, width_cm: float, meta: str, film: dict | None = None) -> Response:
+def _plot_arg(raw: str) -> dict:
+    try:
+        return plot_opts(json.loads(raw or "{}"))
+    except Exception as e:
+        raise HTTPException(400, "Ungültige Plotteroptionen.") from e
+
+
+def _export_sync(svg: str, fmt: str, base: str, width_cm: float, meta: str, film: dict | None = None,
+                 plot: dict | None = None) -> Response:
     if fmt == "proof":  # Freigabe-PDF für Kunden: Daten und Farben berechnet die Oberfläche
         try:
             m = json.loads(meta or "{}")
@@ -274,7 +282,7 @@ def _export_sync(svg: str, fmt: str, base: str, width_cm: float, meta: str, film
         return Response(body, media_type="application/pdf", headers={"Content-Disposition": _disposition(base + PROOF_SUFFIX)})
     try:
         with _WORK:
-            body, mime = convert(svg, fmt, max(1.0, min(width_cm, 200.0)), base, film)
+            body, mime = convert(svg, fmt, max(1.0, min(width_cm, 200.0)), base, film, plot)
     except FilmError as e:
         raise HTTPException(422, str(e)) from e
     except Exception as e:
@@ -300,13 +308,13 @@ async def api_export(request: Request) -> Response:
     except ValueError as e:
         raise HTTPException(400, "Ungültige Breite.") from e
     return await run_in_threadpool(_export_sync, svg, fmt, safe_name(f.get("name") or "motiv"), width, f.get("meta", ""),
-                                   _film_arg(f.get("film", "")))
+                                   _film_arg(f.get("film", "")), _plot_arg(f.get("plot", "")))
 
 
-def _zip_sync(its: list, fmts: list, film: dict | None = None) -> Response:
+def _zip_sync(its: list, fmts: list, film: dict | None = None, plot: dict | None = None) -> Response:
     try:
         with _WORK:
-            body = build_zip(its, fmts, film)
+            body = build_zip(its, fmts, film, plot)
     except FilmError as e:
         raise HTTPException(422, str(e)) from e
     except Exception as e:
@@ -322,7 +330,7 @@ async def api_zip(request: Request) -> Response:
         raise HTTPException(413, "Zu viele Daten.")
     try:
         its = json.loads(items)
-        fmts = [x for x in json.loads(formats) if x in SUFFIX]
+        fmts = [x for x in json.loads(formats) if x in SUFFIX and x != "dxf"]
         assert isinstance(its, list) and its and fmts
         for it in its:
             assert isinstance(it, dict) and isinstance(it.get("svg"), str)
@@ -330,7 +338,7 @@ async def api_zip(request: Request) -> Response:
         raise HTTPException(400, "Ungültige Anfrage.") from e
     if len(its) > MAX_ZIP_ITEMS:
         raise HTTPException(413, f"Höchstens {MAX_ZIP_ITEMS} Motive pro ZIP.")
-    return await run_in_threadpool(_zip_sync, its, fmts, _film_arg(f.get("film", "")))
+    return await run_in_threadpool(_zip_sync, its, fmts, _film_arg(f.get("film", "")), _plot_arg(f.get("plot", "")))
 
 
 # ---------------------------------------------------------------- Projekte

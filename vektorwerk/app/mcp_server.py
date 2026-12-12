@@ -338,6 +338,7 @@ def _run_product(typ: str, data: bytes, name: str, src: Path | None, ordner: str
     if c.has_cut and "schnittlinie" in formate:
         out.put(base + "_Schnittlinie.svg", c.cut_svg, "nur Schnittlinie (Schneideplotter)")
         out.put(base + "_Schnittlinie.pdf", _convert(c.cut_svg, "pdf", c.width_cm, base), "nur Schnittlinie als PDF")
+        out.put(base + "_Schnittlinie.dxf", _convert(c.cut_svg, "dxf", c.width_cm, base), "nur Schnittlinie als DXF (Silhouette, Cricut)")
     if "vorschau" in formate:
         prev = c.svg if c.has_cut else c.svg.replace("</svg>", _cut_group(c.cut_svg) + "\n</svg>")
         out.put(base + "_Vorschau.png", cairosvg.svg2png(bytestring=prev.encode(), output_width=900), "Vorschau (nicht zum Drucken)")
@@ -436,7 +437,7 @@ def build_server() -> MCPServer:
                        textilfarbe: Annotated[str, Field(description="Farbe des Textils als Hex, z. B. #FFFFFF oder #1B1B1D.")] = "#FFFFFF",
                        unterleger: Annotated[bool | None, Field(description="Weiß-Unterleger; Standard: bei dunklem Textil an (nicht bei Flex/Flock).")] = None,
                        hintergrund: Hintergrund = "outside",
-                       formate: Annotated[list[Literal["pdf", "svg", "eps", "png", "filme"]], Field(description="Gewünschte Dateien.")] = ["pdf", "svg", "png"],  # noqa: B006
+                       formate: Annotated[list[Literal["pdf", "svg", "eps", "png", "filme", "plotter"]], Field(description="Gewünschte Dateien. plotter = Flex/Flock-Schneidedateien (ZIP: je Folienfarbe SVG und DXF, gespiegelt, mit Entgitterrahmen und Passermarken).")] = ["pdf", "svg", "png"],  # noqa: B006
                        film_papier: Annotated[Literal["auto", "a4", "a3", "a3plus"], Field(description="Filme: Papier. auto = Seite so groß wie das Motiv; a4/a3/a3plus für den eigenen Drucker.")] = "auto",
                        film_gespiegelt: Annotated[bool, Field(description="Filme seitenverkehrt (schichtseitig).")] = False,
                        film_kontrollmass: Annotated[bool, Field(description="10-cm-Kontrollmaß auf jedem Film.")] = True,
@@ -456,7 +457,8 @@ def build_server() -> MCPServer:
         base = name
         out = _Out(ausgabe_ordner, src)
         names = {"pdf": "Druckdatei PDF (Ebenen je Farbe)", "svg": "Vektordatei SVG (Ebenen)", "eps": "EPS",
-                 "png": "PNG 300 dpi", "filme": "Filme für den Siebdruck (je Farbe eine Seite)"}
+                 "png": "PNG 300 dpi", "filme": "Filme für den Siebdruck (je Farbe eine Seite)",
+                 "plotter": "Plotterdateien Flex/Flock (ZIP: je Folienfarbe SVG und DXF, gespiegelt)"}
         for f in formate:
             fmt = "films" if f == "filme" else f
             body = r.svg.encode() if fmt == "svg" else _convert(r.svg, fmt, img_cm, base, film)

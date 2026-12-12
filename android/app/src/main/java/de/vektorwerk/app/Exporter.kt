@@ -30,9 +30,10 @@ import kotlin.math.sqrt
  */
 object Exporter {
 
-    val SUFFIX = linkedMapOf("svg" to ".svg", "pdf" to ".pdf", "eps" to ".eps", "png" to ".png", "films" to "_Filme.pdf")
+    val SUFFIX = linkedMapOf("svg" to ".svg", "pdf" to ".pdf", "eps" to ".eps", "png" to ".png", "films" to "_Filme.pdf",
+        "dxf" to ".dxf", "plotter" to "_Plotter.zip")
     val MIME = mapOf("svg" to "image/svg+xml", "pdf" to "application/pdf", "eps" to "application/postscript",
-        "png" to "image/png", "films" to "application/pdf")
+        "png" to "image/png", "films" to "application/pdf", "dxf" to "application/dxf", "plotter" to "application/zip")
 
     private const val MARGIN = 25.0  // mm Rand um das Motiv
     private const val MARK_GAP = 9.0 // mm Abstand Passkreuz <-> Motiv
@@ -159,12 +160,15 @@ object Exporter {
 
     // ------------------------------------------------------------ Formate
 
-    fun convert(svg: String, fmt: String, widthCm: Double, name: String, film: JSONObject? = null): ByteArray = when (fmt) {
+    fun convert(svg: String, fmt: String, widthCm: Double, name: String, film: JSONObject? = null,
+                plot: JSONObject? = null): ByteArray = when (fmt) {
         "svg" -> svg.toByteArray()
         "pdf" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.write(d, widthCm, name) else pdf(d, widthCm) }
         "eps" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.eps(d, widthCm, name) else eps(d, widthCm) }
         "png" -> png(parse(svg).pixels(), widthCm)
         "films" -> films(parse(svg).printable(), name, widthCm, filmOpts(film))
+        "dxf" -> dxfOf(parse(svg), widthCm)
+        "plotter" -> plotter(parse(svg), name, widthCm, plot?.opt("mirror") != false, plot?.opt("frame") != false, plot?.opt("marks") != false)
         else -> throw IllegalArgumentException("Unbekanntes Format.")
     }
 
@@ -483,12 +487,147 @@ object Exporter {
         return ByteArrayOutputStream().also { pdf.writeTo(it); pdf.close() }.toByteArray()
     }
 
+    // ------------------------------------------------------------ Plotter (Flex/Flock) und DXF – wie export.plotter_zip / svg_to_dxf
+
+    private const val PLOT_GAP = 3.0   // mm Entgitterrahmen bzw. Passermarken → Motiv
+    private const val MARK = 6.0       // mm Passermarke (Plus-Form)
+    private val CUT_NAMES = setOf("CutContour", "cutkontur", "kiss_cut", "Thru-cut", "Kiss-cut")
+
+    private class Layer(val label: String, val hex: String, val paths: List<List<Seg>>)
+
+    /** Ebenen in mm (y nach unten); roles = welche Ebenen. */
+    private fun layersMm(doc: Doc, widthCm: Double, roles: Set<String>): Triple<List<Layer>, Double, Double> {
+        val w = widthCm * 10.0; val k = w / doc.vbW
+        val labs = labels(doc.groups)
+        val out = doc.groups.indices.filter { doc.groups[it].role in roles }.map { i ->
+            val g = doc.groups[i]
+            val paths = g.paths.map { segs -> segs.map { sg ->
+                Seg(sg.op, DoubleArray(sg.v.size) { j -> if (j % 2 == 0) (sg.v[j] - doc.vbX) * k else (sg.v[j] - doc.vbY) * k }) } }
+            Layer(if (g.role == "cut") (g.spot ?: "CutContour") else labs[i].first, g.hex.uppercase(), paths)
+        }.filter { it.paths.isNotEmpty() }
+        return Triple(out, w, doc.vbH * k)
+    }
+
+    private fun flatten(segs: List<Seg>, tol: Double = 0.05): List<List<DoubleArray>> {
+        val polys = ArrayList<List<DoubleArray>>(); var cur = ArrayList<DoubleArray>(); var x = 0.0; var y = 0.0
+        for (sg in segs) when (sg.op) {
+            'M' -> { if (cur.size > 1) polys.add(cur); cur = arrayListOf(doubleArrayOf(sg.v[0], sg.v[1])); x = sg.v[0]; y = sg.v[1] }
+            'L' -> { cur.add(doubleArrayOf(sg.v[0], sg.v[1])); x = sg.v[0]; y = sg.v[1] }
+            'C' -> {
+                val (x1, y1, x2) = Triple(sg.v[0], sg.v[1], sg.v[2]); val y2 = sg.v[3]; val x3 = sg.v[4]; val y3 = sg.v[5]
+                val d = Math.abs(x1 - x) + Math.abs(y1 - y) + Math.abs(x2 - x1) + Math.abs(y2 - y1) + Math.abs(x3 - x2) + Math.abs(y3 - y2)
+                val n = max(2, min(64, sqrt(d / tol).toInt() + 1))
+                for (i in 1..n) {
+                    val t = i.toDouble() / n; val u = 1 - t
+                    cur.add(doubleArrayOf(u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+                                          u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3))
+                }
+                x = x3; y = y3
+            }
+            'Z' -> { if (cur.size > 1) polys.add(cur); cur = if (cur.isNotEmpty()) arrayListOf(cur[0]) else ArrayList() }
+        }
+        if (cur.size > 1) polys.add(cur)
+        return polys
+    }
+
+    private fun closed(p: List<DoubleArray>) = p.size > 2 && Math.abs(p[0][0] - p.last()[0]) < 1e-6 && Math.abs(p[0][1] - p.last()[1]) < 1e-6
+
+    /** DXF R12 (mm): je Polygon eine POLYLINE auf ihrer Ebene. */
+    private fun dxf(ents: List<Triple<String, List<DoubleArray>, Boolean>>): ByteArray {
+        val o = StringBuilder()
+        fun add(vararg a: String) { for (x in a) o.append(x).append("\r\n") }
+        add("0", "SECTION", "2", "HEADER", "9", "\$ACADVER", "1", "AC1009", "9", "\$INSUNITS", "70", "4",
+            "9", "\$MEASUREMENT", "70", "1", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES")
+        for ((layer, pts, isClosed) in ents) {
+            add("0", "POLYLINE", "8", layer, "66", "1", "10", "0", "20", "0", "30", "0", "70", if (isClosed) "1" else "0")
+            for (q in pts) add("0", "VERTEX", "8", layer, "10", "%.3f".format(Locale.ROOT, q[0]), "20", "%.3f".format(Locale.ROOT, q[1]), "30", "0")
+            add("0", "SEQEND", "8", layer)
+        }
+        add("0", "ENDSEC", "0", "EOF")
+        return o.toString().toByteArray(Charsets.US_ASCII)
+    }
+
+    private fun layerName(l: Layer): String {
+        val raw = if (l.label in CUT_NAMES || !l.label.startsWith("Farbe")) l.label else "${l.label}_${l.hex.drop(1)}"
+        return raw.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(31)
+    }
+
+    private fun dxfOf(doc: Doc, widthCm: Double): ByteArray {
+        val (layers, _, h) = layersMm(doc, widthCm, setOf("color", "cut", "underbase", "white", "bg", "border"))
+        require(layers.isNotEmpty()) { "Keine Pfade im SVG." }
+        val ents = ArrayList<Triple<String, List<DoubleArray>, Boolean>>()
+        for (l in layers) for (segs in l.paths) for (poly in flatten(segs)) {
+            val pts = poly.map { doubleArrayOf(it[0], h - it[1]) }; val c = closed(pts)
+            ents.add(Triple(layerName(l), if (c) pts.dropLast(1) else pts, c))
+        }
+        return dxf(ents)
+    }
+
+    private fun plus(cx: Double, cy: Double): List<DoubleArray> {
+        val a = MARK / 2; val b = 0.6
+        return listOf(cx - b to cy - a, cx + b to cy - a, cx + b to cy - b, cx + a to cy - b, cx + a to cy + b, cx + b to cy + b,
+            cx + b to cy + a, cx - b to cy + a, cx - b to cy + b, cx - a to cy + b, cx - a to cy - b, cx - b to cy - b)
+            .map { doubleArrayOf(it.first, it.second) }
+    }
+
+    /** Flex/Flock: je Folienfarbe eine SVG- und eine DXF-Datei mit gleichem Rahmen und gleichen Passermarken. */
+    private fun plotter(doc: Doc, name: String, widthCm: Double, mirror: Boolean, frame: Boolean, marks: Boolean): ByteArray {
+        val (layers, w, h) = layersMm(doc, widthCm, setOf("color"))
+        require(layers.isNotEmpty()) { "Keine Farbebenen im SVG." }
+        val flat = layers.map { l -> l to l.paths.flatMap { flatten(it) } }
+        val all = flat.flatMap { it.second }.flatten()
+        val bx0 = all.minOf { it[0] }; val by0 = all.minOf { it[1] }; val bx1 = all.maxOf { it[0] }; val by1 = all.maxOf { it[1] }
+        val extra = if (marks) { val o = PLOT_GAP + MARK / 2; listOf(plus(bx0 - o, by0 - o), plus(bx1 + o, by0 - o), plus(bx0 - o, by1 + o)) } else emptyList()
+        val ext = all + extra.flatten()
+        val fx0 = ext.minOf { it[0] } - PLOT_GAP; val fy0 = ext.minOf { it[1] } - PLOT_GAP
+        val fx1 = ext.maxOf { it[0] } + PLOT_GAP; val fy1 = ext.maxOf { it[1] } + PLOT_GAP
+        val rect = listOf(doubleArrayOf(fx0, fy0), doubleArrayOf(fx1, fy0), doubleArrayOf(fx1, fy1), doubleArrayOf(fx0, fy1))
+        val m = 2.0; val pw = fx1 - fx0 + 2 * m; val ph = fy1 - fy0 + 2 * m
+        fun tx(x: Double, y: Double): DoubleArray { val xx = x - fx0 + m; return doubleArrayOf(if (mirror) pw - xx else xx, y - fy0 + m) }
+        fun f3(v: Double) = "%.3f".format(Locale.ROOT, v)
+        fun svgPath(segs: List<Seg>) = segs.joinToString("") { sg ->
+            sg.op + (0 until sg.v.size step 2).joinToString(" ") { j -> val q = tx(sg.v[j], sg.v[j + 1]); "${f3(q[0])} ${f3(q[1])}" } }
+        fun polyD(pts: List<DoubleArray>) = "M" + pts.joinToString("L") { val q = tx(it[0], it[1]); "${f3(q[0])} ${f3(q[1])}" } + "Z"
+        val size = "%.1f × %.1f cm".format(Locale.ROOT, w / 10, h / 10).replace(".", ",")
+        val buf = ByteArrayOutputStream()
+        ZipOutputStream(buf).use { z ->
+            fun put(n: String, b: ByteArray) { z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() }
+            flat.forEachIndexed { i, (l, polys) ->
+                val fname = safeName("${name}_${i + 1}_${l.label}_${l.hex.drop(1)}").replace(' ', '_')
+                val parts = arrayListOf("<g id=\"Schnitt\" fill=\"${l.hex}\" fill-rule=\"evenodd\">" + l.paths.joinToString("") { "<path d=\"${svgPath(it)}\"/>" } + "</g>")
+                if (extra.isNotEmpty()) parts.add("<g id=\"Passermarken\" fill=\"${l.hex}\">" + extra.joinToString("") { "<path d=\"${polyD(it)}\"/>" } + "</g>")
+                if (frame) parts.add("<g id=\"Entgitterrahmen\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.1\"><path d=\"${polyD(rect)}\"/></g>")
+                put("$fname.svg", ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${"%.2f".format(Locale.ROOT, pw)}mm\" " +
+                    "height=\"${"%.2f".format(Locale.ROOT, ph)}mm\" viewBox=\"0 0 ${f3(pw)} ${f3(ph)}\">\n<!-- Vektorwerk Plotterdatei: ${l.label} ${l.hex}, $size" +
+                    (if (mirror) ", gespiegelt" else "") + " -->\n" + parts.joinToString("\n") + "\n</svg>\n").toByteArray())
+                val ents = ArrayList<Triple<String, List<DoubleArray>, Boolean>>()
+                for (poly in polys) { val pts = poly.map { tx(it[0], it[1]) }; val c = closed(pts)
+                    ents.add(Triple("Schnitt", (if (c) pts.dropLast(1) else pts).map { doubleArrayOf(it[0], ph - it[1]) }, c)) }
+                for (p in extra) ents.add(Triple("Passermarken", p.map { val q = tx(it[0], it[1]); doubleArrayOf(q[0], ph - q[1]) }, true))
+                if (frame) ents.add(Triple("Entgitterrahmen", rect.map { val q = tx(it[0], it[1]); doubleArrayOf(q[0], ph - q[1]) }, true))
+                put("$fname.dxf", dxf(ents))
+            }
+            put("LIESMICH.txt", listOf(
+                "Vektorwerk – Plotterdateien für $name ($size)", "",
+                "Je Folienfarbe eine Datei (SVG und DXF, Maße in mm). ${flat.size} Farbe(n).",
+                if (mirror) "Gespiegelt: ja – Flex/Flock wird mit der Klebeseite nach oben geschnitten."
+                else "Gespiegelt: nein – vor dem Schneiden in der Plotter-Software spiegeln!",
+                if (frame) "Entgitterrahmen: 3 mm um Motiv und Passermarken – erleichtert das Entgittern." else "",
+                if (marks) "Passermarken: drei Kreuze an denselben Stellen in allen Farben. Beim Pressen die Kreuze der Farben" +
+                    " übereinanderlegen, dann sitzt alles genau." else "",
+                "", "Mindeststrich: Flex ab etwa 1 mm, Flock ab etwa 1,5 mm – feinere Linien lösen sich beim Entgittern.",
+                "Beim Pressen: hellere Farben zuerst, dunklere darüber. Folie nur kurz vorpressen, erst die letzte Farbe voll.",
+            ).joinToString("\r\n").toByteArray())
+        }
+        return buf.toByteArray()
+    }
+
     // ------------------------------------------------------------ ZIP
 
     private val SAFE = Regex("[^\\p{L}\\p{N}._ -]+")
     fun safeName(name: String): String = SAFE.replace(name, "_").trim().ifEmpty { "motiv" }
 
-    fun zip(items: JSONArray, formats: List<String>, film: JSONObject? = null): ByteArray {
+    fun zip(items: JSONArray, formats: List<String>, film: JSONObject? = null, plot: JSONObject? = null): ByteArray {
         val buf = ByteArrayOutputStream()
         val used = HashSet<String>()
         ZipOutputStream(buf).use { z ->
@@ -499,8 +638,8 @@ object Exporter {
                 while (folder in used) folder = "${base}_${k++}"
                 used.add(folder)
                 for (fmt in formats) {
-                    if (fmt == "films" && it.has("textil") && !it.optBoolean("textil", true)) continue  // Filme nur für Shirt-Motive
-                    val body = convert(it.getString("svg"), fmt, it.optDouble("width_cm", 28.0), base, film)
+                    if (fmt in setOf("films", "plotter") && it.has("textil") && !it.optBoolean("textil", true)) continue  // nur Shirt-Motive
+                    val body = convert(it.getString("svg"), fmt, it.optDouble("width_cm", 28.0), base, film, plot)
                     z.putNextEntry(ZipEntry("$folder/$base${SUFFIX[fmt]}")); z.write(body); z.closeEntry()
                 }
                 val cut = it.optString("cut_svg", "")
@@ -508,6 +647,8 @@ object Exporter {
                     z.putNextEntry(ZipEntry("$folder/${base}_Schnittlinie.svg")); z.write(cut.toByteArray()); z.closeEntry()
                     z.putNextEntry(ZipEntry("$folder/${base}_Schnittlinie.pdf"))
                     z.write(convert(cut, "pdf", it.optDouble("width_cm", 28.0), base)); z.closeEntry()
+                    z.putNextEntry(ZipEntry("$folder/${base}_Schnittlinie.dxf"))
+                    z.write(convert(cut, "dxf", it.optDouble("width_cm", 28.0), base)); z.closeEntry()
                 }
             }
         }

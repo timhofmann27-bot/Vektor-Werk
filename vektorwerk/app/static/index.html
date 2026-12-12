@@ -630,15 +630,22 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
           <label title="10-cm-Maßstab auf jedem Film – nach dem Ausdruck nachmessen"><input type="checkbox" id="filmBar" checked> Kontrollmaß 10 cm</label>
           <span class="filmfit" id="filmFit" role="status"></span>
         </div>
+        <button class="btn wide textilonly" data-f="plotter" title="Flex/Flock: je Folienfarbe eine Schneidedatei (SVG und DXF) in einer ZIP">Plotterdateien Flex/Flock (SVG + DXF)</button>
+        <div class="fmts filmopts textilonly" id="plotOpts">
+          <label title="Flex/Flock wird mit der Klebeseite nach oben geschnitten"><input type="checkbox" id="plotMirror" checked> gespiegelt</label>
+          <label title="Rahmen 3 mm um das Motiv – erleichtert das Entgittern"><input type="checkbox" id="plotFrame" checked> Entgitterrahmen</label>
+          <label title="Drei Kreuze an denselben Stellen in allen Farben – zum genauen Übereinanderpressen"><input type="checkbox" id="plotMarks" checked> Passermarken</label>
+        </div>
         <button class="btn prodonly" data-f="cut" title="Nur die Schnittlinie – für Schneideplotter (Cricut, Silhouette, Summa)">Schnittlinie SVG</button>
         <button class="btn prodonly" data-f="cutpdf" title="Nur die Schnittlinie als PDF">Schnittlinie PDF</button>
+        <button class="btn prodonly" data-f="cutdxf" title="Nur die Schnittlinie als DXF – liest auch die kostenlose Silhouette Studio">Schnittlinie DXF</button>
         <button class="btn wide" data-f="proof" title="Eine A4-Seite mit Vorschau, Maßen, Farben und Feld für die Unterschrift">Freigabe-PDF für den Kunden</button>
       </div>
       <div class="sharerow hidden" id="shareRow"><span id="shareName"></span><button class="btn sm" id="shareBtn" title="Per WhatsApp, Mail usw. senden">Teilen</button></div>
-      <p class="hint textilonly">Für die Druckerei: <b>PDF</b><span class="pro"> oder <b>EPS</b></span>. Siebdruck: zusätzlich die <b>Filme</b> mit Passkreuzen.
+      <p class="hint textilonly">Für die Druckerei: <b>PDF</b><span class="pro"> oder <b>EPS</b></span>. Siebdruck: zusätzlich die <b>Filme</b> mit Passkreuzen. Flex/Flock: die <b>Plotterdateien</b>.
         Zum Weiterbearbeiten: <b>SVG</b> (jede Farbe eine Ebene).</p>
       <p class="hint prodonly">Für die Druckerei: das <b>PDF</b> – mit Beschnitt und (je nach Druckerei) Schnittlinie, im Dateinamen steht das Endformat.
-        Zum Weiterbearbeiten: <b>SVG</b>. Für Schneideplotter (Cricut, Silhouette): <b>Schnittlinie SVG</b>.</p>
+        Zum Weiterbearbeiten: <b>SVG</b>. Für Schneideplotter: <b>Schnittlinie SVG</b> (Cricut, Silhouette Designer) oder <b>DXF</b> (auch die kostenlose Silhouette Studio).</p>
     </section>
     <section id="zipBox" class="hidden">
       <h2>Alle Motive als ZIP<button class="hq" data-help="export" title="Was ist das?">?</button></h2>
@@ -648,6 +655,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
         <label class="pro"><input type="checkbox" value="eps"> EPS</label>
         <label class="pro"><input type="checkbox" value="png"> PNG</label>
         <label title="Siebdruck-Filme – nur für Shirt-Motive, Sticker &amp; Co. bekommen keine"><input type="checkbox" value="films" checked> Filme (Shirt-Motive)</label>
+        <label class="pro" title="Flex/Flock-Schneidedateien – nur für Shirt-Motive"><input type="checkbox" value="plotter"> Plotter (Shirt-Motive)</label>
       </div>
       <button class="btn" id="zipBtn" style="width:100%">ZIP herunterladen</button>
     </section>
@@ -753,7 +761,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
           <b>Button:</b> runde Vorlage mit Umschlag für die Buttonmaschine.<br>
           Die Ansicht <b>Produkt</b> zeigt, wie es fertig aussieht.</dd>
       <dt id="h-schnitt">Schnittlinie (CutContour)</dt>
-      <dd>Die Linie, an der Sticker oder Aufnäher ausgeschnitten werden. Sie liegt als <b>Sonderfarbe</b> (meist „CutContour“, in Magenta) im PDF – so erkennt die Software der Druckerei sie automatisch. Sie wird nicht mitgedruckt. Manche Druckereien wollen bei festen Formen (Rechteck, Kreis, Oval) <b>keine</b> Schnittlinie in der Datei und schneiden selbst, bei freier Form aber eine Linie mit eigenem Namen – WIRmachenDRUCK z. B. „cutkontur“. Das regelt das <b>Druckerei-Profil</b>. Für Cricut, Silhouette & Co. gibt es sie immer einzeln als „Schnittlinie SVG“.</dd>
+      <dd>Die Linie, an der Sticker oder Aufnäher ausgeschnitten werden. Sie liegt als <b>Sonderfarbe</b> (meist „CutContour“, in Magenta) im PDF – so erkennt die Software der Druckerei sie automatisch. Sie wird nicht mitgedruckt. Manche Druckereien wollen bei festen Formen (Rechteck, Kreis, Oval) <b>keine</b> Schnittlinie in der Datei und schneiden selbst, bei freier Form aber eine Linie mit eigenem Namen – WIRmachenDRUCK z. B. „cutkontur“. Das regelt das <b>Druckerei-Profil</b>. Für Cricut, Silhouette & Co. gibt es sie immer einzeln als „Schnittlinie SVG“ oder „Schnittlinie DXF“ – die kostenlose Silhouette Studio öffnet nur DXF, kein SVG.</dd>
       <dt id="h-druckerei">Druckerei-Profil</dt>
       <dd>Jede Druckerei hat eigene Vorgaben: wie viel Beschnitt, ob eine Schnittlinie in die Datei soll und wie die Sonderfarben heißen („CutContour“, „Thru-cut“, „RDG_WHITE“ …). Wähle bei Stickern unter <b>Druckerei</b> das passende Profil – Beschnitt, Abstand und Namen werden dann gesetzt. Im Profi-Modus kannst du die Namen ändern und als <b>eigenes Profil speichern</b>.</dd>
       <dt id="h-weiss">Weißdruck (transparente Folie)</dt>
@@ -773,7 +781,8 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
       <dt id="h-export">Dateiformate</dt>
       <dd><b>PDF</b> – die beste Wahl für die Druckerei. <b>EPS</b> – falls die Druckerei danach fragt.<br>
           <b>SVG</b> – zum Weiterbearbeiten, z. B. in Inkscape oder Illustrator. <b>PNG</b> – normales Bild mit 300 dpi, z. B. für DTF oder Vorschauen.<br>
-          <b>Siebdruck-Filme</b> – ein Blatt pro Farbe, mit Passkreuzen. <b>ZIP</b> – alle Motive auf einmal.<br>
+          <b>Siebdruck-Filme</b> – ein Blatt pro Farbe, mit Passkreuzen; auf Wunsch auf A4/A3/A3+, gespiegelt und mit 10-cm-Kontrollmaß.<br>
+          <b>Plotterdateien</b> – für Flex- und Flockfolie: je Folienfarbe eine Schneidedatei (SVG und DXF), gespiegelt, mit Entgitterrahmen und Passermarken. Mindeststrich: Flex etwa 1 mm, Flock etwa 1,5 mm. <b>ZIP</b> – alle Motive auf einmal.<br>
           <b>Schnittlinie SVG/PDF</b> – nur die Schneidekontur, für Sticker, Aufnäher und Buttons.</dd>
     </dl>
 
@@ -2183,7 +2192,9 @@ async function offerRestore() {
 window.addEventListener('beforeunload', e => { if (state.dirty && state.files.length) { e.preventDefault(); e.returnValue = ''; } });
 
 // ================================================================ Export
-const SUFFIX = { svg: '.svg', pdf: '.pdf', eps: '.eps', png: '.png', films: '_Filme.pdf', cut: '_Schnittlinie.svg', cutpdf: '_Schnittlinie.pdf' };
+const SUFFIX = { svg: '.svg', pdf: '.pdf', eps: '.eps', png: '.png', films: '_Filme.pdf', cut: '_Schnittlinie.svg', cutpdf: '_Schnittlinie.pdf',
+                 cutdxf: '_Schnittlinie.dxf', plotter: '_Plotter.zip' };
+const plotOpts = () => ({ mirror: $('#plotMirror').checked, frame: $('#plotFrame').checked, marks: $('#plotMarks').checked });
 // Dateiname mit Endformat, z. B. Logo_Sticker_85x55mm – so weiß die Druckerei sofort, welche Größe gemeint ist
 const mmTag = v => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
 function fileBase(f) {
@@ -2195,15 +2206,17 @@ document.querySelectorAll('#dlBox [data-f]').forEach(b => b.onclick = () => down
 async function downloadFile(f, kind, b) {
   if (!f || !f.result) return;
   if (kind === 'proof') return openProof(f, b);
-  const c = compose(f), cutOnly = kind === 'cut' || kind === 'cutpdf';
+  const c = compose(f), cutOnly = kind === 'cut' || kind === 'cutpdf' || kind === 'cutdxf';
+  if (kind === 'plotter' && c) return toast('Plotterdateien gibt es für Shirt-Motive – für Sticker: „Schnittlinie DXF“');
   if (cutOnly && !c) return toast('Schnittlinien gibt es für Sticker, Aufnäher und Buttons');
   const svg = cutOnly ? c.cutSvg : c ? c.svg : editedSvg(f);
   const name = fileBase(f);
   if (kind === 'svg' || kind === 'cut') return save(new Blob([svg], { type: 'image/svg+xml' }), `${name}${SUFFIX[kind]}`);
   await busyBtn(b, async () => {
-    const fd = new FormData(); fd.append('svg', svg); fd.append('fmt', kind === 'cutpdf' ? 'pdf' : kind); fd.append('name', name);
+    const fd = new FormData(); fd.append('svg', svg); fd.append('fmt', { cutpdf: 'pdf', cutdxf: 'dxf' }[kind] || kind); fd.append('name', name);
     fd.append('width_cm', c ? c.widthCm : imgCm(f));
     if (kind === 'films') fd.append('film', JSON.stringify(filmOpts()));
+    if (kind === 'plotter') fd.append('plot', JSON.stringify(plotOpts()));
     const r = await fetch('/api/export', { method: 'POST', body: fd });
     if (!r.ok) throw new Error((await r.json()).detail);
     save(await r.blob(), `${name}${SUFFIX[kind]}`);
@@ -2221,7 +2234,7 @@ $('#zipBtn').onclick = () => busyBtn($('#zipBtn'), async () => {
   const formats = [...document.querySelectorAll('#zipFmts input:checked')].filter(i => i.closest('label').offsetParent).map(i => i.value);
   if (!formats.length) throw new Error('Mindestens ein Format wählen.');
   const fd = new FormData(); fd.append('items', JSON.stringify(items)); fd.append('formats', JSON.stringify(formats));
-  fd.append('film', JSON.stringify(filmOpts()));
+  fd.append('film', JSON.stringify(filmOpts())); fd.append('plot', JSON.stringify(plotOpts()));
   const r = await fetch('/api/zip', { method: 'POST', body: fd });
   if (!r.ok) throw new Error((await r.json()).detail);
   save(await r.blob(), `${slug($('#pname').value)}.zip`);
@@ -2875,6 +2888,9 @@ function updateFilmFit(f = cur()) {
   let o = {}; try { o = JSON.parse(store.get('film') || '{}'); } catch (e) { /* leer */ }
   if (PAPERS[o.paper]) $('#filmPaper').value = o.paper;
   $('#filmMirror').checked = o.mirror === true; $('#filmBar').checked = o.bar !== false;
+  let q = {}; try { q = JSON.parse(store.get('plot') || '{}'); } catch (e) { /* leer */ }
+  $('#plotMirror').checked = q.mirror !== false; $('#plotFrame').checked = q.frame !== false; $('#plotMarks').checked = q.marks !== false;
+  for (const id of ['#plotMirror', '#plotFrame', '#plotMarks']) $(id).addEventListener('change', () => store.set('plot', JSON.stringify(plotOpts())));
   for (const id of ['#filmPaper', '#filmMirror', '#filmBar']) $(id).addEventListener('change', () => { store.set('film', JSON.stringify(filmOpts())); updateFilmFit(); });
 }
 function renderFmtBox(f) {
@@ -3034,7 +3050,7 @@ function renderProduct(keepOpts) {
       if (!p.transparent) h += color('bg', 'Hintergrundfarbe');
       h += range('bleed', p.transparent ? 'Beschnitt (Rand über die Schnittlinie, bleibt leer)' : 'Beschnitt (Farbe über die Schnittlinie)', 0, 5, 0.5);
       h += cutName(p)
-        ? `<p class="hint">Die Schnittlinie liegt als Sonderfarbe „${esc(cutName(p))}“ im PDF. Zum Selbstplotten (Cricut, Silhouette): „Schnittlinie SVG“.</p>`
+        ? `<p class="hint">Die Schnittlinie liegt als Sonderfarbe „${esc(cutName(p))}“ im PDF. Zum Selbstplotten: „Schnittlinie SVG“ (Cricut) oder „Schnittlinie DXF“ (Silhouette Studio).</p>`
         : `<p class="hint">Keine Schnittlinie in der Datei – die Druckerei legt die Kontur selbst an. Zum Selbstplotten gibt es sie trotzdem als „Schnittlinie SVG“.</p>`;
     } else {
       h += range('gap', 'Abstand Motiv → Rand', 0, 10, 0.5);
