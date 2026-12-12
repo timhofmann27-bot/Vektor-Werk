@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor() // Engine nacheinander, wie am PC-Server
     private val results = ConcurrentHashMap<String, String>()
     private val shared = ArrayList<Uri>()
-    @Volatile private var lastSaved: Pair<Uri, String>? = null
+    @Volatile private var lastSaved: Triple<Uri, String, String>? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     private val pickImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -196,9 +196,11 @@ class MainActivity : ComponentActivity() {
         return uri
     }
 
-    private fun shareFile(uri: Uri, mime: String) {
+    private fun shareFile(uri: Uri, mime: String, name: String) {
         val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TITLE, name)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData(name, arrayOf(mime), android.content.ClipData.Item(uri))  // Name in der Vorschau
         startActivity(Intent.createChooser(send, "Datei teilen"))
     }
 
@@ -232,8 +234,8 @@ class MainActivity : ComponentActivity() {
         /** Zuletzt gespeicherte Datei teilen (WhatsApp, Mail …); false, wenn noch nichts gespeichert wurde. */
         @JavascriptInterface
         fun shareLast(): Boolean {
-            val (uri, mime) = lastSaved ?: return false
-            runOnUiThread { shareFile(uri, mime) }
+            val (uri, mime, name) = lastSaved ?: return false
+            runOnUiThread { shareFile(uri, mime, name) }
             return true
         }
 
@@ -242,10 +244,10 @@ class MainActivity : ComponentActivity() {
         fun save(name: String, mime: String, b64: String, share: Boolean) {
             try {
                 val uri = saveDownload(name, mime, Base64.decode(b64, Base64.DEFAULT))
-                lastSaved = uri to mime
+                lastSaved = Triple(uri, mime, name)
                 runOnUiThread {
                     Toast.makeText(this@MainActivity, "Gespeichert: Download/Vektorwerk/$name", Toast.LENGTH_SHORT).show()
-                    if (share) shareFile(uri, mime)
+                    if (share) shareFile(uri, mime, name)
                 }
             } catch (e: Exception) {
                 runOnUiThread { Toast.makeText(this@MainActivity, "Speichern fehlgeschlagen: ${e.message}", Toast.LENGTH_LONG).show() }

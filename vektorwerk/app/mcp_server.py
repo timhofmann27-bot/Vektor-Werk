@@ -55,7 +55,7 @@ class _Mode:
 
 MODE = _Mode()
 
-INSTRUCTIONS = """Vektorwerk macht aus Bildern (PNG, JPG, WebP) druckfertige Vektordateien.
+INSTRUCTIONS = """Vektorwerk macht aus Bildern (PNG, JPG, WebP, HEIC) und Kundendateien (PDF, Illustrator-.ai mit PDF-Inhalt, SVG) druckfertige Vektordateien.
 - T-Shirts/Textil: textil_dateien (Siebdruck, Flex/Flock, DTF). breite_cm = Druckbreite des Motivs.
 - Sticker: sticker. druckerei wählt Schnittlinie, Beschnitt und Weißdruck passend zur Druckerei (siehe druckereien).
   Kontur-Sticker folgen dem Motiv; Rechteck/Kreis/Oval/Abgerundet haben feste Maße.

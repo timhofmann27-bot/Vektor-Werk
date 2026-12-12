@@ -30,9 +30,12 @@ curl -sf "$URL/" -o "$T/index.html"
 grep -q "Vektorwerk" "$T/index.html"
 # MCP über stdio: Windows hat dafür Vektorwerk-MCP.exe (mit Konsole), sonst dasselbe Programm mit --mcp
 case "$BIN" in *.exe) MCP=("$(dirname "$BIN")/Vektorwerk-MCP.exe") ;; *) MCP=("$BIN" --mcp) ;; esac
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
-  '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | timeout 120 "${MCP[@]}" > "$T/mcp.out" 2> "$T/mcp.err" || echo "MCP-Programm beendet mit $?"
+: > "$T/mcp.out"
+# stdin offen lassen, bis die Werkzeugliste da ist – bei sofortigem EOF beendet sich der Server sonst manchmal vorher
+{ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+  for _ in $(seq 180); do grep -q '"name":"sticker"' "$T/mcp.out" && break; sleep 0.5; done
+} | timeout 120 "${MCP[@]}" >> "$T/mcp.out" 2> "$T/mcp.err" || echo "MCP-Programm beendet mit $?"
 if ! grep -q '"name":"sticker"' "$T/mcp.out"; then
   echo "MCP-Ausgabe:"; head -c 2000 "$T/mcp.out"; echo; echo "MCP-Fehler:"; tail -40 "$T/mcp.err"; exit 1
 fi
