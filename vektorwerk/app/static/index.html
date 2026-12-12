@@ -41,8 +41,9 @@ h2 .link{text-transform:none;letter-spacing:0;font-weight:500;font-size:12px}
 .file img{width:38px;height:38px;object-fit:contain;border-radius:6px;background:#fff;border:1px solid var(--line)}
 .file .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .file .s{font-size:11px;color:var(--muted)}
-.file .x{opacity:0}
-.file:hover .x{opacity:1}
+.file .x,.file .v{opacity:0}
+.file:hover .x,.file:hover .v,.file.active .v{opacity:1}
+.varq{display:flex;flex-wrap:wrap;gap:6px}.varq .btn{flex:1 1 30%}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--line);flex:none}
 .dot.busy{background:var(--accent);animation:pulse 1s infinite}
 .dot.done{background:#2fb36a}.dot.err{background:#d33}
@@ -819,6 +820,17 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
   </div>
   <div class="pbtns"><button class="btn sm" id="pfCancel">Abbrechen</button><button class="btn sm primary" id="pfOk">PDF erstellen</button></div>
 </dialog>
+<dialog id="varDlg" aria-labelledby="varTitle">
+  <header><h3 id="varTitle">Weitere Größe</h3></header>
+  <div class="pform">
+    <p class="hint" id="varHint"></p>
+    <div id="varSizes">
+      <div class="varq"><button class="btn sm" data-cm="10" data-l="Brust">Brust 10 cm</button><button class="btn sm" data-cm="28" data-l="Ruecken">Rücken 28 cm</button><button class="btn sm" data-cm="7" data-l="Aermel">Ärmel 7 cm</button></div>
+      <label style="margin-top:9px">Eigene Breite in cm<input id="varCm" type="number" min="1" max="200" step="0.5" inputmode="decimal"></label>
+    </div>
+  </div>
+  <div class="pbtns"><button class="btn sm" id="varCancel">Abbrechen</button><button class="btn sm primary" id="varOk">Anlegen</button></div>
+</dialog>
 <dialog id="openDlg">
   <header><h3>Projekt öffnen</h3></header>
   <div class="psearch"><input id="psearch" type="search" placeholder="Suchen: Projekt, Kunde, Auftrag" aria-label="Projekte durchsuchen" autocomplete="off"></div>
@@ -1016,10 +1028,12 @@ function renderFiles() {
     const ck = f.result && f.result.check && f.result.check.total ? ` · ⚠ ${f.result.check.total}` : '';
     const info = f.status === 'busy' ? 'wird berechnet …' : f.status === 'err' ? 'Fehler' : f.result ? `${n} Farben${ck}` : 'wartet';
     d.innerHTML = `<img src="${f.url}" alt=""><div class="n">${esc(f.name)}<div class="s">${info}</div></div>
+      ${f.result ? `<button class="ic v" title="Weitere Größe – gleiches Motiv mit allen Bearbeitungen (z. B. Brust, Rücken, Ärmel)" aria-label="Weitere Größe"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>` : ''}
       <button class="ic x" title="Motiv entfernen"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <span class="dot ${f.status}"></span>`;
     d.onclick = () => { select(f.id); if (isMobile()) setTab('preview'); };
     d.querySelector('.x').onclick = ev => { ev.stopPropagation(); removeFile(f); };
+    const vb = d.querySelector('.v'); if (vb) vb.onclick = ev => { ev.stopPropagation(); openVariant(f); };
     box.append(d);
   }
   $('#run').disabled = !state.cur;
@@ -1033,6 +1047,35 @@ function renderFiles() {
   for (const id of ['#cntCheck', '#bnCheck']) { $(id).textContent = iss || ''; $(id).classList.add('warn'); }
 }
 
+// ---------- Motiv-Varianten: dasselbe Motiv in weiterer Größe (Brust, Rücken, Ärmel …), alle Bearbeitungen bleiben
+let varFor = null;
+function openVariant(f) {
+  if (!f || !f.result) return;
+  if (f.status === 'busy') return toast('Das Motiv wird noch berechnet – gleich noch einmal');
+  varFor = f;
+  const textil = !prod(f);
+  $('#varTitle').textContent = textil ? 'Weitere Größe' : 'Kopie des Motivs';
+  $('#varHint').textContent = textil
+    ? `„${f.name}“ mit allen Bearbeitungen in einer weiteren Druckbreite anlegen (jetzt ${fmt(+f.settings.width_cm)} cm).`
+    : `„${f.name}“ mit allen Bearbeitungen kopieren – z. B. für eine andere Größe oder Form.`;
+  $('#varSizes').hidden = !textil; $('#varCm').value = '';
+  $('#varDlg').showModal();
+}
+function addVariant(f, cm, label) {
+  const base = f.name.replace(/(_(Brust|Ruecken|Aermel))?_\d+(,\d+)?cm( \d+)?$|_Kopie( \d+)?$/, '') || f.name;
+  let name = label ? `${base}_${label}` : `${base}_Kopie`;
+  for (let k = 2, n0 = name; state.files.some(x => x.name === name); k++) name = `${n0} ${k}`;
+  const v = newFile(f.file, name);
+  Object.assign(v, { dataUrl: f.dataUrl, thumb: f.thumb, result: f.result, edits: structuredClone(f.edits),
+    settings: { ...f.settings, ...(cm ? { width_cm: String(cm) } : {}) }, palette: f.palette && f.palette.slice(),
+    merge: f.merge && f.merge.slice(), strokes: structuredClone(f.strokes), fixThin: f.fixThin, minMm: f.minMm,
+    product: f.product ? structuredClone(f.product) : null, status: 'done' });
+  v.hist = [snap(v)];
+  state.files.splice(state.files.indexOf(f) + 1, 0, v);
+  select(v.id);
+  if (cm) refine(v); else markDirty();  // neue Breite: Druck-Check und Unterleger passend zur Größe neu rechnen
+  toast(`Angelegt: ${name}`);
+}
 function removeFile(f) {
   if (!confirm(`„${f.name}“ aus dem Projekt entfernen?`)) return;
   state.files = state.files.filter(x => x !== f);
@@ -2170,6 +2213,17 @@ function openProof(f, b) {
   proofFor = { f, b }; $('#proofDlg').showModal(); $('#pfKunde').focus();
 }
 $('#pfCancel').onclick = () => $('#proofDlg').close();
+$('#varCancel').onclick = () => $('#varDlg').close();
+document.querySelectorAll('#varDlg [data-cm]').forEach(b => b.onclick = () => {
+  $('#varDlg').close(); if (varFor) addVariant(varFor, +b.dataset.cm, `${b.dataset.l}_${b.dataset.cm}cm`);
+});
+$('#varOk').onclick = () => {
+  const f = varFor; if (!f) return;
+  if (prod(f)) { $('#varDlg').close(); return addVariant(f, 0, ''); }
+  const cm = Math.round(parseFloat(String($('#varCm').value).replace(',', '.')) * 2) / 2;
+  if (!(cm >= 1 && cm <= 200)) { $('#varCm').focus(); return toast('Breite zwischen 1 und 200 cm eingeben'); }
+  $('#varDlg').close(); addVariant(f, cm, `${String(cm).replace('.', ',')}cm`);
+};
 $('#pfOk').onclick = () => {
   const { f, b } = proofFor || {}; if (!f) return;
   const form = {}; for (const k of ['Kunde', 'Auftrag', 'Menge', 'Notiz']) form[k.toLowerCase()] = $('#pf' + k).value.trim();
