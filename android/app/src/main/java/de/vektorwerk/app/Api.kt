@@ -125,12 +125,18 @@ class Api(filesDir: File, private val version: String = "") {
         }
         if (fmt !in Exporter.SUFFIX) throw HttpError(400, "Unbekanntes Format.")
         val width = (dbl(r.fields["width_cm"]) ?: 28.0).coerceIn(1.0, 200.0)
-        val body = try { Exporter.convert(svg, fmt, width, base) } catch (e: Exception) {
+        val body = try { Exporter.convert(svg, fmt, width, base, filmArg(r)) } catch (e: Exporter.FilmError) {
+            throw HttpError(422, e.message ?: "Passt nicht aufs Papier.")
+        } catch (e: Exception) {
             throw HttpError(500, "Export fehlgeschlagen: ${e.message}")
         }
         val headers = mutableMapOf("Content-Disposition" to disposition("$base${Exporter.SUFFIX[fmt]}"))
         if (fmt == "png") headers["X-Vektorwerk-Dpi"] = PngInfo.pngDpi(body).toString()
         return Response(200, Exporter.MIME.getValue(fmt), bytes = body, headers = headers)
+    }
+
+    private fun filmArg(r: Request): JSONObject? = r.fields["film"]?.takeIf { it.isNotBlank() }?.let {
+        try { JSONObject(it) } catch (_: Exception) { throw HttpError(400, "Ungültige Filmoptionen.") }
     }
 
     /** Header sind in JS nur Latin-1: ASCII-Ersatz plus echter Name als filename* (RFC 5987). */
@@ -151,7 +157,10 @@ class Api(filesDir: File, private val version: String = "") {
             require(items.length() > 0 && formats.isNotEmpty())
         } catch (_: Exception) { throw HttpError(400, "Ungültige Anfrage.") }
         if (items.length() > 50) throw HttpError(413, "Höchstens 50 Motive pro ZIP.")
-        val body = try { Exporter.zip(items, formats) } catch (e: Exception) { throw HttpError(500, "ZIP fehlgeschlagen: ${e.message}") }
+        val film = filmArg(r)
+        val body = try { Exporter.zip(items, formats, film) } catch (e: Exporter.FilmError) {
+            throw HttpError(422, e.message ?: "Passt nicht aufs Papier.")
+        } catch (e: Exception) { throw HttpError(500, "ZIP fehlgeschlagen: ${e.message}") }
         return Response(200, "application/zip", bytes = body,
             headers = mapOf("Content-Disposition" to "attachment; filename=\"Vektorwerk-Motive.zip\""))
     }

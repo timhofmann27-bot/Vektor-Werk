@@ -34,7 +34,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import __version__
 from . import product as P
 from .engine import PRESETS, WORK, Options, vectorize
-from .export import PROOF_SUFFIX, SUFFIX, convert, proof_pdf, safe_name
+from .export import PROOF_SUFFIX, SUFFIX, FilmError, convert, proof_pdf, safe_name
 
 MAX_IN = 20 * 1024 * 1024
 FETCH_TIMEOUT = 15
@@ -247,9 +247,12 @@ def _vectorize(data: bytes, verfahren: str, farben: int, breite_cm: float, hinte
         WORK.release()
 
 
-def _convert(svg: str, fmt: str, width_cm: float, name: str) -> bytes:
+def _convert(svg: str, fmt: str, width_cm: float, name: str, film: dict | None = None) -> bytes:
     with WORK:
-        return convert(svg, fmt, width_cm, name)[0]
+        try:
+            return convert(svg, fmt, width_cm, name, film)[0]
+        except FilmError as e:
+            raise Fehler(str(e)) from e
 
 
 def _colors(r, hidden: list[int] | None = None, cmyk: bool = False) -> list[dict]:
@@ -427,9 +430,13 @@ def build_server() -> MCPServer:
                        unterleger: Annotated[bool | None, Field(description="Weiß-Unterleger; Standard: bei dunklem Textil an (nicht bei Flex/Flock).")] = None,
                        hintergrund: Hintergrund = "outside",
                        formate: Annotated[list[Literal["pdf", "svg", "eps", "png", "filme"]], Field(description="Gewünschte Dateien.")] = ["pdf", "svg", "png"],  # noqa: B006
+                       film_papier: Annotated[Literal["auto", "a4", "a3", "a3plus"], Field(description="Filme: Papier. auto = Seite so groß wie das Motiv; a4/a3/a3plus für den eigenen Drucker.")] = "auto",
+                       film_gespiegelt: Annotated[bool, Field(description="Filme seitenverkehrt (schichtseitig).")] = False,
+                       film_kontrollmass: Annotated[bool, Field(description="10-cm-Kontrollmaß auf jedem Film.")] = True,
                        kunde: Kunde = None, auftrag: Auftrag = None, stueckzahl: Stueck = None, notiz: Notiz = None,
                        ausgabe_ordner: Ordner = None) -> dict:
         data, name, src = _load(bild, bild_base64, dateiname)
+        film = {"paper": film_papier, "mirror": film_gespiegelt, "bar": film_kontrollmass}
         shirt = _hex(textilfarbe, "textilfarbe") or "#FFFFFF"
         if unterleger is None:
             unterleger = P.lab(shirt)[0] < 50 and verfahren != "plotter"
@@ -445,7 +452,7 @@ def build_server() -> MCPServer:
                  "png": "PNG 300 dpi", "filme": "Filme für den Siebdruck (je Farbe eine Seite)"}
         for f in formate:
             fmt = "films" if f == "filme" else f
-            body = r.svg.encode() if fmt == "svg" else _convert(r.svg, fmt, img_cm, base)
+            body = r.svg.encode() if fmt == "svg" else _convert(r.svg, fmt, img_cm, base, film)
             out.put(base + SUFFIX[fmt], body, names[f])
         cols = [l for l in r.layers if l.role in ("color", "underbase")]
         meta = _proof_meta(kunde, auftrag, stueckzahl, notiz)

@@ -100,9 +100,8 @@ def _paths(g) -> str:
     return "".join(f'<path d="{escape(p.get("d"))}"/>' for p in g.iter(f"{{{SVG_NS}}}path") if p.get("d"))
 
 
-def _marks(w: float, h: float) -> str:
+def _marks(ox: float, oy: float, w: float, h: float) -> str:
     """Passkreuze mittig an allen vier Seiten + Eckmarken (alles in mm)."""
-    ox = oy = MARGIN
     cx, cy = ox + w / 2, oy + h / 2
     r = MARK_R
     out = ['<g fill="none" stroke="#000" stroke-width="0.25">']
@@ -116,15 +115,67 @@ def _marks(w: float, h: float) -> str:
     return "".join(out)
 
 
-def _page(inner: str, vb, w: float, h: float, footer: str, extra: str = "", extra_h: float = 0) -> str:
-    pw, ph = w + 2 * MARGIN, h + 2 * MARGIN + extra_h + FOOT
+# Filme auf festem Papier: Hochformat-Maße in mm; Querformat wird genommen, wenn es nur so passt
+PAPERS = {"a4": (210.0, 297.0, "A4"), "a3": (297.0, 420.0, "A3"), "a3plus": (329.0, 483.0, "A3+")}
+FILM_M = 16.0   # mm Rand um das Motiv auf festem Papier (Passkreuze brauchen 13 mm)
+BAR_W = 100.0   # mm Kontrollbalken
+
+
+class FilmError(ValueError):
+    """Motiv passt nicht auf das gewählte Papier."""
+
+
+def film_layout(w: float, h: float, extra_h: float, paper: str | None, bar: bool = False):
+    """Seitengröße und Lage des Motivs: (Seite B, Seite H, x, y, Rand) oder None, wenn es nicht passt.
+
+    Unterhalb des Motivs liegen extra_h mm für Legende/Kontrollbalken, darunter die Fußzeile."""
+    if not paper or paper == "auto":
+        m = MARGIN
+        pw = max(w + 2 * m, BAR_W + 20 if bar else 0)
+        return pw, h + 2 * m + extra_h + FOOT, (pw - w) / 2, m, m
+    PW, PH, _ = PAPERS[paper]
+    m = FILM_M
+    need_w, need_h = max(w + 2 * m, BAR_W + 20 if bar else 0), h + 2 * m + extra_h + FOOT
+    for pw, ph in ((PW, PH), (PH, PW)):
+        if need_w <= pw + 1e-6 and need_h <= ph + 1e-6:
+            return pw, ph, (pw - w) / 2, (ph - FOOT - (h + 2 * m + extra_h)) / 2 + m, m
+    return None
+
+
+def film_fits(w: float, h: float, paper: str | None, bar: bool = True) -> bool:
+    return film_layout(w, h, _bar_extra(paper) if bar else 0, paper, bar) is not None
+
+
+def _bar_extra(paper: str | None) -> float:
+    return 0.0 if not paper or paper == "auto" else 27.0 - FILM_M  # Balken liegt 17–26 mm unter dem Motiv
+
+
+def _bar(cx: float, y: float) -> str:
+    """10-cm-Kontrollmaß: nach dem Ausdruck nachmessen, ob der Drucker nicht skaliert hat."""
+    x0 = cx - BAR_W / 2
+    ticks = "".join(f"M{x0 + i * 10:.2f} {y + 3 - (3.5 if i % 5 == 0 else 2):.2f}V{y + 3:.2f}" for i in range(11))
+    return (f'<g stroke="#000" fill="none"><path d="M{x0:.2f} {y + 3:.2f}H{x0 + BAR_W:.2f}" stroke-width="0.35"/>'
+            f'<path d="{ticks}" stroke-width="0.25"/></g>'
+            f'<text x="{cx:.2f}" y="{y + 8:.2f}" {FONT} font-size="2.6" text-anchor="middle">'
+            f"10 cm Kontrollmaß – nach dem Ausdruck nachmessen (Druck ohne Skalierung)</text>")
+
+
+def _page(inner: str, vb, w: float, h: float, footer: str, extra=None, extra_h: float = 0,
+          paper: str | None = None, mirror: bool = False, bar: bool = False) -> str:
+    lay = film_layout(w, h, extra_h, paper, bar)
+    if lay is None:
+        raise FilmError("passt nicht")
+    pw, ph, ox, oy, m = lay
+    art = (f'<svg x="{ox:.2f}" y="{oy:.2f}" width="{w:.2f}" height="{h:.2f}" '
+           f'viewBox="{" ".join(f"{v:g}" for v in vb)}" preserveAspectRatio="none">{inner}</svg>{_marks(ox, oy, w, h)}')
+    if mirror:  # schichtseitig: Motiv und Marken spiegeln, Schrift bleibt lesbar
+        art = f'<g transform="matrix(-1 0 0 1 {2 * ox + w:.2f} 0)">{art}</g>'
+    fx = MARGIN if not paper or paper == "auto" else 10.0
     return (
         f'<svg xmlns="{SVG_NS}" width="{pw:.2f}mm" height="{ph:.2f}mm" viewBox="0 0 {pw:.2f} {ph:.2f}">'
-        f'<rect width="100%" height="100%" fill="#fff"/>'
-        f'<svg x="{MARGIN}" y="{MARGIN}" width="{w:.2f}" height="{h:.2f}" '
-        f'viewBox="{" ".join(f"{v:g}" for v in vb)}" preserveAspectRatio="none">{inner}</svg>'
-        f"{_marks(w, h)}{extra}"
-        f'<text x="{MARGIN}" y="{ph - FOOT / 2:.2f}" {FONT} font-size="3.4" fill="#000">{footer}</text>'
+        f'<rect width="100%" height="100%" fill="#fff"/>{art}'
+        f"{extra(ox, oy) if extra else ''}{_bar(ox + w / 2, oy + h + 17) if bar else ''}"
+        f'<text x="{fx}" y="{ph - FOOT / 2:.2f}" {FONT} font-size="3.4" fill="#000">{footer}</text>'
         f"</svg>"
     )
 
@@ -147,37 +198,60 @@ def _labels(groups) -> list[tuple[str, str]]:
     return out
 
 
-def films_pdf(svg: str, name: str, width_cm: float) -> bytes:
-    """Seite 1: farbige Übersicht mit Farbliste in Druckreihenfolge. Danach ein schwarzer Film pro Ebene."""
+def films_pdf(svg: str, name: str, width_cm: float, paper: str | None = None, mirror: bool = False,
+              bar: bool = True) -> bytes:
+    """Seite 1: farbige Übersicht mit Farbliste in Druckreihenfolge. Danach ein schwarzer Film pro Ebene.
+
+    paper: None/"auto" (Seite so groß wie nötig), "a4", "a3", "a3plus"; mirror: Filme seitenverkehrt;
+    bar: 10-cm-Kontrollmaß auf jedem Film."""
     vb, groups = _parse(svg)
     if not groups:
         raise ValueError("Keine Farbebenen im SVG.")
+    if paper and paper != "auto" and paper not in PAPERS:
+        raise ValueError("Unbekanntes Papierformat.")
     w = width_cm * 10.0
     h = w * vb[3] / vb[2]
     size = f"{w / 10:.1f} × {h / 10:.1f} cm".replace(".", ",")
+    bx = _bar_extra(paper) if bar else 0
+    if film_layout(w, h, bx, paper, bar) is None:
+        pw, ph, label = PAPERS[paper]
+        raise FilmError(f"Das Motiv ({size}) passt mit Passkreuzen nicht auf {label} "
+                        f"({pw / 10:g} × {ph / 10:g} cm, auch nicht quer)".replace(".", ",")
+                        + " – kleiner drucken oder größeres Papier wählen.")
     today = date.today().strftime("%d.%m.%Y")
     title = escape(name)
     labels = _labels(groups)
     n = len(groups)
+    tail = (f" · {PAPERS[paper][2]}" if paper in PAPERS else "") + (" · gespiegelt" if mirror else "")
 
-    # Übersicht: farbig, mit Legende
+    # Übersicht: farbig, mit Legende (auf festem Papier notfalls verkleinert)
     inner = "".join(f'<g fill="{escape(g.get("data-color"))}" fill-rule="evenodd">{_paths(g)}</g>' for g in groups)
     row_h = 6.5
-    legend = [f'<text x="{MARGIN}" y="{MARGIN + h + MARGIN - 4:.2f}" {FONT} font-size="3.6" '
-              f'font-weight="bold">Druckreihenfolge</text>']
-    for i, ((lab, val), g) in enumerate(zip(labels, groups)):
-        y = MARGIN + h + MARGIN + 2 + i * row_h
-        legend.append(f'<rect x="{MARGIN}" y="{y:.2f}" width="4.5" height="4.5" '
-                      f'fill="{escape(g.get("data-color"))}" stroke="#000" stroke-width="0.2"/>'
-                      f'<text x="{MARGIN + 7:.2f}" y="{y + 3.6:.2f}" {FONT} font-size="3.4">'
-                      f"{i + 1}. {escape(lab)} – {escape(val)}</text>")
-    pages = [_page(inner, vb, w, h, f"{title} · Übersicht · {n} Filme · {size} · {today}",
-                   "".join(legend), extra_h=n * row_h + 4)]
+    leg_h = n * row_h + 4
+    ow, oh, note = w, h, ""
+    if film_layout(w, h, leg_h, paper) is None:
+        PW, PH, _ = PAPERS[paper]
+        k = max(min((pw - 2 * FILM_M) / w, (ph - FOOT - 2 * FILM_M - leg_h) / h) for pw, ph in ((PW, PH), (PH, PW)))
+        ow, oh, note = w * k, h * k, f" · verkleinert {k * 100:.0f} %"
+
+    def legend(ox, oy):
+        m = film_layout(ow, oh, leg_h, paper)[4]
+        out = [f'<text x="{ox:.2f}" y="{oy + oh + m - 4:.2f}" {FONT} font-size="3.6" font-weight="bold">Druckreihenfolge</text>']
+        for i, ((lab, val), g) in enumerate(zip(labels, groups)):
+            y = oy + oh + m + 2 + i * row_h
+            out.append(f'<rect x="{ox:.2f}" y="{y:.2f}" width="4.5" height="4.5" '
+                       f'fill="{escape(g.get("data-color"))}" stroke="#000" stroke-width="0.2"/>'
+                       f'<text x="{ox + 7:.2f}" y="{y + 3.6:.2f}" {FONT} font-size="3.4">'
+                       f"{i + 1}. {escape(lab)} – {escape(val)}</text>")
+        return "".join(out)
+    pages = [_page(inner, vb, ow, oh, f"{title} · Übersicht · {n} Filme · {size}{note} · {today}",
+                   legend, leg_h, paper)]
 
     for i, ((lab, val), g) in enumerate(zip(labels, groups), 1):
         inner = f'<g fill="#000" fill-rule="evenodd">{_paths(g)}</g>'
         pages.append(_page(inner, vb, w, h,
-                           f"{title} · Film {i}/{n} · {escape(lab)} · {escape(val)} · {size} · {today}"))
+                           f"{title} · Film {i}/{n} · {escape(lab)} · {escape(val)} · {size}{tail} · {today}",
+                           None, bx, paper, mirror, bar))
 
     writer = PdfWriter()
     for p in pages:
@@ -324,7 +398,14 @@ def proof_pdf(svg: str, meta: dict, name: str) -> bytes:
     return cairosvg.svg2pdf(bytestring=page.encode("utf-8"))
 
 
-def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv") -> tuple[bytes, str]:
+def film_opts(raw) -> dict:
+    """Filmoptionen aus dem Formular ({"paper": "a4", "mirror": true, "bar": true}); Unbekanntes wird ignoriert."""
+    o = raw if isinstance(raw, dict) else {}
+    paper = o.get("paper") if o.get("paper") in PAPERS else None
+    return {"paper": paper, "mirror": o.get("mirror") is True, "bar": o.get("bar") is not False}
+
+
+def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv", film: dict | None = None) -> tuple[bytes, str]:
     raw = svg.encode("utf-8")
     if fmt == "svg":
         return raw, "image/svg+xml"
@@ -335,7 +416,7 @@ def convert(svg: str, fmt: str, width_cm: float, name: str = "motiv") -> tuple[b
     if fmt == "png":
         return to_png(svg, width_cm), "image/png"
     if fmt == "films":
-        return films_pdf(svg, name, width_cm), "application/pdf"
+        return films_pdf(svg, name, width_cm, **film_opts(film)), "application/pdf"
     raise ValueError("Unbekanntes Format.")
 
 
@@ -348,7 +429,7 @@ def safe_name(name: str) -> str:
     return _SAFE.sub("_", name).strip() or "motiv"
 
 
-def build_zip(items: list[dict], formats: list[str]) -> bytes:
+def build_zip(items: list[dict], formats: list[str], film: dict | None = None) -> bytes:
     buf = io.BytesIO()
     used: set[str] = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -361,7 +442,7 @@ def build_zip(items: list[dict], formats: list[str]) -> bytes:
             for fmt in formats:
                 if fmt == "films" and it.get("textil") is False:  # Filme nur für Shirt-Motive
                     continue
-                body, _ = convert(it["svg"], fmt, float(it.get("width_cm", 28)), base)
+                body, _ = convert(it["svg"], fmt, float(it.get("width_cm", 28)), base, film)
                 z.writestr(f"{folder}/{base}{SUFFIX[fmt]}", body)
             cut = it.get("cut_svg")
             if isinstance(cut, str) and cut.strip():  # nur Schnittlinie, für Schneideplotter

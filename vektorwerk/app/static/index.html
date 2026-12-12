@@ -254,6 +254,8 @@ body:not([data-product=textil]) .textilonly{display:none}
 .fmts{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0 8px;font-size:12.5px}
 .fmts label{display:flex;gap:5px;align-items:center;cursor:pointer}
 .fmts input{accent-color:var(--accent)}
+.filmopts{grid-column:1/-1;margin:0}.filmopts select{font:inherit;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:inherit}
+.filmfit{flex-basis:100%;color:var(--warn,#B45309)}.filmfit:empty{display:none}
 .hint{font-size:12px;color:var(--muted);margin:6px 0 0}
 .hidden{display:none!important}
 /* ---------- Hilfe, Einführung, Erste Schritte */
@@ -620,6 +622,13 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
         <button class="btn pro" data-f="eps">EPS</button>
         <button class="btn pro" data-f="png">PNG 300 dpi</button>
         <button class="btn wide textilonly" data-f="films">Siebdruck-Filme (PDF, 1 Seite pro Farbe)</button>
+        <div class="fmts filmopts textilonly" id="filmOpts">
+          <label title="Automatisch: Seite so groß wie das Motiv. A4/A3/A3+: für den eigenen Drucker">Papier
+            <select id="filmPaper"><option value="auto">Automatisch</option><option value="a4">A4</option><option value="a3">A3</option><option value="a3plus">A3+</option></select></label>
+          <label title="Filme seitenverkehrt (schichtseitig) ausgeben"><input type="checkbox" id="filmMirror"> gespiegelt</label>
+          <label title="10-cm-Maßstab auf jedem Film – nach dem Ausdruck nachmessen"><input type="checkbox" id="filmBar" checked> Kontrollmaß 10 cm</label>
+          <span class="filmfit" id="filmFit" role="status"></span>
+        </div>
         <button class="btn prodonly" data-f="cut" title="Nur die Schnittlinie – für Schneideplotter (Cricut, Silhouette, Summa)">Schnittlinie SVG</button>
         <button class="btn prodonly" data-f="cutpdf" title="Nur die Schnittlinie als PDF">Schnittlinie PDF</button>
         <button class="btn wide" data-f="proof" title="Eine A4-Seite mit Vorschau, Maßen, Farben und Feld für die Unterschrift">Freigabe-PDF für den Kunden</button>
@@ -2102,6 +2111,7 @@ async function downloadFile(f, kind, b) {
   await busyBtn(b, async () => {
     const fd = new FormData(); fd.append('svg', svg); fd.append('fmt', kind === 'cutpdf' ? 'pdf' : kind); fd.append('name', name);
     fd.append('width_cm', c ? c.widthCm : imgCm(f));
+    if (kind === 'films') fd.append('film', JSON.stringify(filmOpts()));
     const r = await fetch('/api/export', { method: 'POST', body: fd });
     if (!r.ok) throw new Error((await r.json()).detail);
     save(await r.blob(), `${name}${SUFFIX[kind]}`);
@@ -2119,6 +2129,7 @@ $('#zipBtn').onclick = () => busyBtn($('#zipBtn'), async () => {
   const formats = [...document.querySelectorAll('#zipFmts input:checked')].filter(i => i.closest('label').offsetParent).map(i => i.value);
   if (!formats.length) throw new Error('Mindestens ein Format wählen.');
   const fd = new FormData(); fd.append('items', JSON.stringify(items)); fd.append('formats', JSON.stringify(formats));
+  fd.append('film', JSON.stringify(filmOpts()));
   const r = await fetch('/api/zip', { method: 'POST', body: fd });
   if (!r.ok) throw new Error((await r.json()).detail);
   save(await r.blob(), `${slug($('#pname').value)}.zip`);
@@ -2741,7 +2752,30 @@ function goFix(k) {
   const el = k === 'size' ? $('#prodOpts .dims') : $(`#prodOpts [data-k="${k}"]`);
   flash(el ? (el.closest('.field') || el) : $('#prodOpts'));
 }
+// ---------- Filmoptionen (Papier, gespiegelt, Kontrollmaß) – Passt-Prüfung wie export.film_layout
+const PAPERS = { a4: [210, 297, 'A4'], a3: [297, 420, 'A3'], a3plus: [329, 483, 'A3+'] };
+function filmOpts() { return { paper: $('#filmPaper').value, mirror: $('#filmMirror').checked, bar: $('#filmBar').checked }; }
+function filmFits(wmm, hmm, o) {
+  if (!PAPERS[o.paper]) return true;
+  const [PW, PH] = PAPERS[o.paper], needW = Math.max(wmm + 32, o.bar ? 120 : 0), needH = hmm + 32 + (o.bar ? 11 : 0) + 12;
+  return (needW <= PW + 1e-6 && needH <= PH + 1e-6) || (needW <= PH + 1e-6 && needH <= PW + 1e-6);
+}
+function updateFilmFit(f = cur()) {
+  const o = filmOpts(); let msg = '';
+  if (f && f.result && !prod(f) && PAPERS[o.paper]) {
+    const w = imgCm(f) * 10, h = w * f.result.height / f.result.width;
+    if (!filmFits(w, h, o)) msg = `⚠ ${fmt(w / 10)} × ${fmt(h / 10)} cm passt mit Passkreuzen nicht auf ${PAPERS[o.paper][2]} – größeres Papier oder „Automatisch“ wählen`;
+  }
+  $('#filmFit').textContent = msg;
+}
+{
+  let o = {}; try { o = JSON.parse(store.get('film') || '{}'); } catch (e) { /* leer */ }
+  if (PAPERS[o.paper]) $('#filmPaper').value = o.paper;
+  $('#filmMirror').checked = o.mirror === true; $('#filmBar').checked = o.bar !== false;
+  for (const id of ['#filmPaper', '#filmMirror', '#filmBar']) $(id).addEventListener('change', () => { store.set('film', JSON.stringify(filmOpts())); updateFilmFit(); });
+}
 function renderFmtBox(f) {
+  updateFilmFit(f);
   const el = $('#fmtCard'); if (!el) return;
   if (!f || !f.result) { el.innerHTML = ''; return; }
   if (prod(f)) el.innerHTML = fmtCardHtml(formatInfo(f), 'all');

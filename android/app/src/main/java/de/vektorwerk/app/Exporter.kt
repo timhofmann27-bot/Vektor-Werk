@@ -159,12 +159,12 @@ object Exporter {
 
     // ------------------------------------------------------------ Formate
 
-    fun convert(svg: String, fmt: String, widthCm: Double, name: String): ByteArray = when (fmt) {
+    fun convert(svg: String, fmt: String, widthCm: Double, name: String, film: JSONObject? = null): ByteArray = when (fmt) {
         "svg" -> svg.toByteArray()
         "pdf" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.write(d, widthCm, name) else pdf(d, widthCm) }
         "eps" -> parse(svg).let { d -> if (d.hasSpot) SpotPdf.eps(d, widthCm, name) else eps(d, widthCm) }
         "png" -> png(parse(svg).pixels(), widthCm)
-        "films" -> films(parse(svg).printable(), name, widthCm)
+        "films" -> films(parse(svg).printable(), name, widthCm, filmOpts(film))
         else -> throw IllegalArgumentException("Unbekanntes Format.")
     }
 
@@ -229,42 +229,101 @@ object Exporter {
         }
     }
 
-    /** Seite 1: farbige Übersicht mit Druckreihenfolge. Danach ein schwarzer Film pro Ebene. */
-    private fun films(doc: Doc, name: String, widthCm: Double): ByteArray {
+    // Filme auf festem Papier (Hochformat in mm); Querformat, wenn es nur so passt – wie export.film_layout
+    private val PAPERS = mapOf("a4" to Triple(210.0, 297.0, "A4"), "a3" to Triple(297.0, 420.0, "A3"), "a3plus" to Triple(329.0, 483.0, "A3+"))
+    private const val FILM_M = 16.0
+    private const val BAR_W = 100.0
+
+    class FilmError(msg: String) : IllegalArgumentException(msg)
+
+    data class FilmOpts(val paper: String?, val mirror: Boolean, val bar: Boolean)
+    fun filmOpts(o: JSONObject?): FilmOpts {
+        val p = o?.optString("paper", "")?.takeIf { it in PAPERS }
+        return FilmOpts(p, o?.opt("mirror") == true, o?.opt("bar") != false)
+    }
+
+    /** (Seite B, Seite H, x, y, Rand) oder null, wenn das Motiv nicht passt. */
+    private fun filmLayout(w: Double, h: Double, extraH: Double, paper: String?, bar: Boolean = false): DoubleArray? {
+        if (paper == null) {
+            val pw = max(w + 2 * MARGIN, if (bar) BAR_W + 20 else 0.0)
+            return doubleArrayOf(pw, h + 2 * MARGIN + extraH + FOOT, (pw - w) / 2, MARGIN, MARGIN)
+        }
+        val (pW, pH, _) = PAPERS.getValue(paper)
+        val needW = max(w + 2 * FILM_M, if (bar) BAR_W + 20 else 0.0); val needH = h + 2 * FILM_M + extraH + FOOT
+        for ((pw, ph) in listOf(pW to pH, pH to pW))
+            if (needW <= pw + 1e-6 && needH <= ph + 1e-6)
+                return doubleArrayOf(pw, ph, (pw - w) / 2, (ph - FOOT - (h + 2 * FILM_M + extraH)) / 2 + FILM_M, FILM_M)
+        return null
+    }
+
+    private fun barExtra(paper: String?) = if (paper == null) 0.0 else 27.0 - FILM_M
+
+    /** 10-cm-Kontrollmaß: nach dem Ausdruck nachmessen, ob der Drucker nicht skaliert hat. */
+    private fun bar(c: Canvas, cx: Double, y: Double) {
+        val x0 = (cx - BAR_W / 2).toFloat(); val yb = (y + 3).toFloat()
+        c.drawLine(x0, yb, x0 + BAR_W.toFloat(), yb, stroke(0.35f))
+        val p = stroke(0.25f)
+        for (i in 0..10) c.drawLine(x0 + i * 10f, yb - (if (i % 5 == 0) 3.5f else 2f), x0 + i * 10f, yb, p)
+        c.drawText("10 cm Kontrollmaß – nach dem Ausdruck nachmessen (Druck ohne Skalierung)", cx.toFloat(), (y + 8).toFloat(),
+            text(2.6f).apply { textAlign = Paint.Align.CENTER })
+    }
+
+    /** Seite 1: farbige Übersicht mit Druckreihenfolge. Danach ein schwarzer Film pro Ebene (wie export.films_pdf). */
+    private fun films(doc: Doc, name: String, widthCm: Double, o: FilmOpts = FilmOpts(null, false, true)): ByteArray {
         require(doc.groups.isNotEmpty()) { "Keine Farbebenen im SVG." }
         val w = widthCm * 10.0; val h = w * doc.vbH / doc.vbW
         val size = "%.1f × %.1f cm".format(Locale.ROOT, w / 10, h / 10).replace(".", ",")
+        val bx = if (o.bar) barExtra(o.paper) else 0.0
+        if (filmLayout(w, h, bx, o.paper, o.bar) == null) {
+            val (pw, ph, label) = PAPERS.getValue(o.paper!!)
+            throw FilmError("Das Motiv ($size) passt mit Passkreuzen nicht auf $label (${Tracer.fmt(pw / 10).replace(".", ",")} × " +
+                "${Tracer.fmt(ph / 10).replace(".", ",")} cm, auch nicht quer) – kleiner drucken oder größeres Papier wählen.")
+        }
         val today = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date())
         val labs = labels(doc.groups); val n = doc.groups.size
+        val tail = (o.paper?.let { " · ${PAPERS.getValue(it).third}" } ?: "") + (if (o.mirror) " · gespiegelt" else "")
         val pdf = PdfDocument()
-        val rowH = 6.5
+        val rowH = 6.5; val legH = n * rowH + 4
 
-        fun page(no: Int, extraH: Double, footer: String, body: (Canvas) -> Unit) {
-            val pw = w + 2 * MARGIN; val ph = h + 2 * MARGIN + extraH + FOOT
+        fun page(no: Int, pw0: Double, ph0: Double, extraH: Double, footer: String, mirror: Boolean, withBar: Boolean,
+                 body: (Canvas, Double, Double, Double) -> Unit, after: (Canvas, Double, Double, Double) -> Unit = { _, _, _, _ -> }) {
+            val l = filmLayout(pw0, ph0, extraH, o.paper, withBar)!!
+            val (pw, ph, ox) = Triple(l[0], l[1], l[2]); val oy = l[3]; val m = l[4]
             val pg = pdf.startPage(PdfDocument.PageInfo.Builder(ceil(pw * PT_PER_MM).toInt(), ceil(ph * PT_PER_MM).toInt(), no).create())
             val c = pg.canvas
             c.scale(PT_PER_MM.toFloat(), PT_PER_MM.toFloat()) // ab hier alles in mm
             c.drawColor(Color.WHITE)
-            body(c)
-            marks(c, w, h)
-            c.drawText(footer, MARGIN.toFloat(), (ph - FOOT / 2).toFloat(), text(3.4f))
+            c.save()
+            if (mirror) { c.translate((2 * ox + pw0).toFloat(), 0f); c.scale(-1f, 1f) }  // schichtseitig, Schrift bleibt lesbar
+            body(c, ox, oy, m)
+            marks(c, ox, oy, pw0, ph0)
+            c.restore()
+            after(c, ox, oy, m)
+            if (withBar) bar(c, ox + pw0 / 2, oy + ph0 + 17)
+            c.drawText(footer, (if (o.paper == null) MARGIN else 10.0).toFloat(), (ph - FOOT / 2).toFloat(), text(3.4f))
             pdf.finishPage(pg)
         }
 
-        page(1, n * rowH + 4, "$name · Übersicht · $n Filme · $size · $today") { c ->
-            drawDoc(c, doc, MARGIN, MARGIN, w, h)
-            c.drawText("Druckreihenfolge", MARGIN.toFloat(), (MARGIN + h + MARGIN - 4).toFloat(), text(3.6f, bold = true))
+        // Übersicht, auf festem Papier notfalls verkleinert
+        var ow = w; var oh = h; var note = ""
+        if (filmLayout(w, h, legH, o.paper) == null) {
+            val (pW, pH, _) = PAPERS.getValue(o.paper!!)
+            val k = listOf(pW to pH, pH to pW).maxOf { (pw, ph) -> min((pw - 2 * FILM_M) / w, (ph - FOOT - 2 * FILM_M - legH) / h) }
+            ow = w * k; oh = h * k; note = " · verkleinert ${"%.0f".format(Locale.ROOT, k * 100)} %"
+        }
+        page(1, ow, oh, legH, "$name · Übersicht · $n Filme · $size$note · $today", false, false,
+            { c, ox, oy, _ -> drawDoc(c, doc, ox, oy, ow, oh) }) { c, ox, oy, m ->
+            c.drawText("Druckreihenfolge", ox.toFloat(), (oy + oh + m - 4).toFloat(), text(3.6f, bold = true))
             doc.groups.forEachIndexed { i, g ->
-                val y = (MARGIN + h + MARGIN + 2 + i * rowH).toFloat(); val x = MARGIN.toFloat()
+                val y = (oy + oh + m + 2 + i * rowH).toFloat(); val x = ox.toFloat()
                 c.drawRect(x, y, x + 4.5f, y + 4.5f, fillPaint(g.color))
                 c.drawRect(x, y, x + 4.5f, y + 4.5f, stroke(0.2f))
                 c.drawText("${i + 1}. ${labs[i].first} – ${labs[i].second}", x + 7f, y + 3.6f, text(3.4f))
             }
         }
         doc.groups.forEachIndexed { i, g ->
-            page(i + 2, 0.0, "$name · Film ${i + 1}/$n · ${labs[i].first} · ${labs[i].second} · $size · $today") { c ->
-                drawDoc(c, doc, MARGIN, MARGIN, w, h, listOf(g), override = Color.BLACK)
-            }
+            page(i + 2, w, h, bx, "$name · Film ${i + 1}/$n · ${labs[i].first} · ${labs[i].second} · $size$tail · $today", o.mirror, o.bar,
+                { c, ox, oy, _ -> drawDoc(c, doc, ox, oy, w, h, listOf(g), override = Color.BLACK) })
         }
         return ByteArrayOutputStream().also { pdf.writeTo(it); pdf.close() }.toByteArray()
     }
@@ -276,9 +335,9 @@ object Exporter {
     private fun stroke(width: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = width; color = Color.BLACK }
 
     /** Passkreuze mittig an allen vier Seiten + Eckmarken (alles in mm). */
-    private fun marks(c: Canvas, w: Double, h: Double) {
+    private fun marks(c: Canvas, ox: Double, oy: Double, w: Double, h: Double) {
         val p = stroke(0.25f)
-        val ox = MARGIN; val oy = MARGIN; val cx = ox + w / 2; val cy = oy + h / 2; val r = MARK_R
+        val cx = ox + w / 2; val cy = oy + h / 2; val r = MARK_R
         for ((x, y) in listOf(cx to oy - MARK_GAP, cx to oy + h + MARK_GAP, ox - MARK_GAP to cy, ox + w + MARK_GAP to cy)) {
             c.drawCircle(x.toFloat(), y.toFloat(), (r * 0.6).toFloat(), p)
             c.drawLine((x - r).toFloat(), y.toFloat(), (x + r).toFloat(), y.toFloat(), p)
@@ -429,7 +488,7 @@ object Exporter {
     private val SAFE = Regex("[^\\p{L}\\p{N}._ -]+")
     fun safeName(name: String): String = SAFE.replace(name, "_").trim().ifEmpty { "motiv" }
 
-    fun zip(items: JSONArray, formats: List<String>): ByteArray {
+    fun zip(items: JSONArray, formats: List<String>, film: JSONObject? = null): ByteArray {
         val buf = ByteArrayOutputStream()
         val used = HashSet<String>()
         ZipOutputStream(buf).use { z ->
@@ -441,7 +500,7 @@ object Exporter {
                 used.add(folder)
                 for (fmt in formats) {
                     if (fmt == "films" && it.has("textil") && !it.optBoolean("textil", true)) continue  // Filme nur für Shirt-Motive
-                    val body = convert(it.getString("svg"), fmt, it.optDouble("width_cm", 28.0), base)
+                    val body = convert(it.getString("svg"), fmt, it.optDouble("width_cm", 28.0), base, film)
                     z.putNextEntry(ZipEntry("$folder/$base${SUFFIX[fmt]}")); z.write(body); z.closeEntry()
                 }
                 val cut = it.optString("cut_svg", "")

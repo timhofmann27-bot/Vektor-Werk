@@ -7,6 +7,7 @@ import json
 import re
 import zipfile
 import zlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -152,3 +153,29 @@ def test_project_meta_order(client):
     listed = next(p for p in client.get("/api/projects").json() if p["id"] == "auftrag-test")
     assert listed["kunde"] == "Bäckerei Müller"
     assert "kunde" not in client.put("/api/projects/ohne-auftrag", content=json.dumps({"name": "X", "files": [], "order": "kaputt"})).json()
+
+
+def _films_svg():
+    return json.loads((Path(__file__).parent / "fixtures" / "ui_compose.json").read_text())["svg"]
+
+
+def test_films_paper_mirror_bar():
+    from pypdf import PdfReader
+    from app.export import films_pdf
+    pdf = films_pdf(_films_svg(), "t", 10, "a4", True, True)
+    r = PdfReader(io.BytesIO(pdf))
+    assert {(round(float(p.mediabox.width)), round(float(p.mediabox.height))) for p in r.pages} == {(595, 842)}
+    t = r.pages[1].extract_text()
+    assert "gespiegelt" in t and "A4" in t and "Kontrollmaß" in t
+    # 25 cm passt nicht auf A4, aber auf A3; ohne Papierwahl wie bisher (Seite = Motiv + Rand)
+    assert len(PdfReader(io.BytesIO(films_pdf(_films_svg(), "t", 25, "a3"))).pages) == len(r.pages)
+    auto = PdfReader(io.BytesIO(films_pdf(_films_svg(), "t", 20, None, False, False))).pages[1]
+    assert round(float(auto.mediabox.width) / 72 * 25.4) == 250
+
+
+def test_films_too_big_is_422(client):
+    r = client.post("/api/export", data={"svg": _films_svg(), "fmt": "films", "name": "t", "width_cm": "25",
+                                         "film": json.dumps({"paper": "a4"})})
+    assert r.status_code == 422 and "passt mit Passkreuzen nicht auf A4" in r.json()["detail"]
+    r = client.post("/api/export", data={"svg": _films_svg(), "fmt": "films", "name": "t", "width_cm": "25", "film": "{kaputt"})
+    assert r.status_code == 400
