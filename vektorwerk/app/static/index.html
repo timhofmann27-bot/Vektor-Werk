@@ -317,6 +317,8 @@ dialog header h3{margin:0;font-size:16px}
 .pitem{display:flex;gap:12px;align-items:center;padding:8px;border-radius:10px;cursor:pointer}
 .pitem:hover{background:var(--soft)}
 .pitem[hidden]{display:none}
+.sharerow{display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.sharerow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .pitem img,.pitem .ph{width:46px;height:46px;border-radius:8px;object-fit:contain;background:#fff;border:1px solid var(--line);flex:none}
 .pitem .m{flex:1;min-width:0}
 .pitem .m small{display:block;color:var(--muted);font-size:12px}
@@ -622,6 +624,7 @@ html.android .drop strong::after{content:"Bilder auswählen";font-size:15px}
         <button class="btn prodonly" data-f="cutpdf" title="Nur die Schnittlinie als PDF">Schnittlinie PDF</button>
         <button class="btn wide" data-f="proof" title="Eine A4-Seite mit Vorschau, Maßen, Farben und Feld für die Unterschrift">Freigabe-PDF für den Kunden</button>
       </div>
+      <div class="sharerow hidden" id="shareRow"><span id="shareName"></span><button class="btn sm" id="shareBtn" title="Per WhatsApp, Mail usw. senden">Teilen</button></div>
       <p class="hint textilonly">Für die Druckerei: <b>PDF</b><span class="pro"> oder <b>EPS</b></span>. Siebdruck: zusätzlich die <b>Filme</b> mit Passkreuzen.
         Zum Weiterbearbeiten: <b>SVG</b> (jede Farbe eine Ebene).</p>
       <p class="hint prodonly">Für die Druckerei: das <b>PDF</b> – mit Beschnitt und (je nach Druckerei) Schnittlinie, im Dateinamen steht das Endformat.
@@ -2175,7 +2178,26 @@ async function busyBtn(b, fn) {
   try { await fn(); } catch (e) { alert('Export fehlgeschlagen: ' + e.message); }
   b.disabled = false; b.textContent = t;
 }
+// Teilen der zuletzt erstellten Datei: Android über die App, im Browser über navigator.share (wenn möglich)
+let lastOut = null;
+function canShare(blob, name) {
+  if (window.__vw && window.__vw.share) return true;
+  try { return !!(navigator.canShare && navigator.canShare({ files: [new File([blob], name, { type: blob.type })] })); } catch (e) { return false; }
+}
+window.afterSave = (blob, name) => {
+  lastOut = { blob, name };
+  const ok = canShare(blob, name);
+  $('#shareRow').classList.toggle('hidden', !ok);
+  if (ok) $('#shareName').textContent = name;
+};
+$('#shareBtn').onclick = async () => {
+  if (!lastOut) return;
+  if (window.__vw && window.__vw.share) { if (!window.__vw.share()) toast('Erst eine Datei herunterladen'); return; }
+  try { await navigator.share({ files: [new File([lastOut.blob], lastOut.name, { type: lastOut.blob.type })], title: lastOut.name }); }
+  catch (e) { if (e.name !== 'AbortError') toast('Teilen nicht möglich: ' + e.message); }
+};
 function save(blob, name) {
+  window.afterSave(blob, name);
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }

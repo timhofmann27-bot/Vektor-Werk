@@ -75,7 +75,10 @@
   };
 
   async function nativeSave(blob, name) {
-    try { N.save(name, blob.type || 'application/octet-stream', await toB64(blob), false); }
+    try {
+      N.save(name, blob.type || 'application/octet-stream', await toB64(blob), false);
+      if (typeof window.afterSave === 'function') window.afterSave(blob, name);
+    }
     catch (e) { alert('Speichern fehlgeschlagen: ' + e.message); }
   }
 
@@ -89,6 +92,9 @@
     }
     return nativeClick.call(this);
   };
+
+  // Teilen: die eben gespeicherte Datei an WhatsApp, Mail usw. geben
+  window.__vw.share = () => N.shareLast();
 
   document.addEventListener('DOMContentLoaded', () => {
     if (typeof save === 'function') window.save = (blob, name) => nativeSave(blob, name);

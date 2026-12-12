@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor() // Engine nacheinander, wie am PC-Server
     private val results = ConcurrentHashMap<String, String>()
     private val shared = ArrayList<Uri>()
+    @Volatile private var lastSaved: Pair<Uri, String>? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     private val pickImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -228,11 +229,20 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun take(id: String): String = results.remove(id) ?: ""
 
+        /** Zuletzt gespeicherte Datei teilen (WhatsApp, Mail …); false, wenn noch nichts gespeichert wurde. */
+        @JavascriptInterface
+        fun shareLast(): Boolean {
+            val (uri, mime) = lastSaved ?: return false
+            runOnUiThread { shareFile(uri, mime) }
+            return true
+        }
+
         /** Datei in Download/Vektorwerk speichern; share=true öffnet danach "Teilen". */
         @JavascriptInterface
         fun save(name: String, mime: String, b64: String, share: Boolean) {
             try {
                 val uri = saveDownload(name, mime, Base64.decode(b64, Base64.DEFAULT))
+                lastSaved = uri to mime
                 runOnUiThread {
                     Toast.makeText(this@MainActivity, "Gespeichert: Download/Vektorwerk/$name", Toast.LENGTH_SHORT).show()
                     if (share) shareFile(uri, mime)
