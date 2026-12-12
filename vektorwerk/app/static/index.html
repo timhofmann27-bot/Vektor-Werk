@@ -2391,10 +2391,35 @@ function contourPaths(groups, bb, p, u) {
   for (let i = 0; i < S.length; i++) S[i] = R[i] ? 0.5 - dIn[i] : dOut[i] - 0.5;
   const toU = loop => rdp(loop.map(([x, y]) => [box.x + (x + 0.5) / k, box.y + (y + 0.5) / k]), 0.35 / k);
   const path = t => isoLoops(S, W, H, t).map(l => smoothPath(toU(l))).join('');
-  const res = { cut: path(0), outer: null, inner: null, mid: null };
+  const cutL = isoLoops(S, W, H, 0);
+  const res = { cut: cutL.map(l => smoothPath(toU(l))).join(''), outer: null, inner: null, mid: null,
+                parts: cutL.length, narrow: narrowSpots(R, W, H, u * k, dIn) };
   if (p.type === 'sticker' && p.bleed > 0) res.outer = path(p.bleed * u * k);
   if (p.type === 'patch' && p.border > 0) { res.inner = path(-p.border * u * k); res.mid = path(-p.border / 2 * u * k); }
   return res;
+}
+
+// Engstellen der Konturform: Stellen, an denen die Form schmaler als 2 mm ist (Öffnung mit 1 mm Radius;
+// was dabei wegfällt, ist zu schmal). Gezählt werden zusammenhängende Stellen ab 0,3 mm².
+function narrowSpots(R, W, H, pxmm, dIn) {
+  const r = pxmm, E = new Uint8Array(W * H);
+  for (let i = 0; i < E.length; i++) E[i] = R[i] && dIn[i] >= r ? 1 : 0;
+  const dE = edt(E, W, H, 1), thin = new Uint8Array(W * H);
+  for (let i = 0; i < thin.length; i++) thin[i] = R[i] && dE[i] > r ? 1 : 0;
+  const minPx = 0.3 * pxmm * pxmm, st = []; let n = 0;
+  for (let s = 0; s < thin.length; s++) {
+    if (!thin[s]) continue;
+    let a = 0; st.push(s); thin[s] = 0;
+    while (st.length) {
+      const q = st.pop(); a++; const i = q % W, j = (q - i) / W;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const x = i + di, y = j + dj; if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const o = y * W + x; if (thin[o]) { thin[o] = 0; st.push(o); }
+      }
+    }
+    if (a >= minPx) n++;
+  }
+  return n;
 }
 
 // ---------- Zusammensetzen: Druckdatei + reine Schnittlinie
@@ -2440,7 +2465,7 @@ function compose(f) {
     }
     u = Math.sqrt(e);
   } else u = Math.max(bb.w / room(W), bb.h / room(H));
-  let cut, outer = null, inner = null, mid = null, face = null, safe = null;
+  let cut, outer = null, inner = null, mid = null, face = null, safe = null, cutParts = 1, narrow = 0;
   if (p.type === 'button') {
     cut = ellipsePath(cx, cy, p.cut / 2 * u, p.cut / 2 * u); face = ellipsePath(cx, cy, p.d / 2 * u, p.d / 2 * u);
   } else if (shape === 'contour') {
@@ -2452,7 +2477,7 @@ function compose(f) {
       if (Math.abs(got - target) <= 0.05 || target - extra <= 1) break;
       u = motif / (target - extra); r = contourPaths(groups, bb, p, u);
     }
-    ({ cut, outer, inner, mid } = r);
+    ({ cut, outer, inner, mid, narrow } = r); cutParts = r.parts;
   } else if (fixed) {
     const R = shape === 'rounded' ? (p.radius ?? 4) : 0;
     const mk = lv => shape === 'circle' || shape === 'oval'
@@ -2512,7 +2537,7 @@ function compose(f) {
   const cutSvg = head(vb[2], vb[3]) + cutG + '\n</svg>';
   f._pc = { src, pkey, svg, cutSvg, vb, u, cut, outer, inner, mid, face, safe, cx, cy, cb, warn, fixed, groupsSvg: parts.join(''),
             artSvg: groups.map(gr => ser.serializeToString(gr)).join(''), artClear, clearWhite, clearLight,
-            hasCut: !!cn, cutName: cn, whiteName: wn, whiteD,
+            hasCut: !!cn, cutName: cn, whiteName: wn, whiteD, cutParts, narrow,
             widthCm: vb[2] / u / 10, sizeMm: endMm, endMm, dataMm, motifMm: [bb.w / u, bb.h / u], imgCm: vw / u / 10 };
   return f._pc;
 }
@@ -2630,6 +2655,12 @@ function formatInfo(f) {
       if (Math.min(...c.endMm) < 20) bad('Sehr klein (unter 2 cm) – feine Details gehen verloren', 'size');
     } else if (Math.min(...c.endMm) < 30) bad('Aufnäher unter 3 cm werden selten sauber gestickt', 'size');
     if (c.warn) bad(c.warn, 'gap');
+    if (p.shape === 'contour') {
+      const what = p.type === 'patch' ? 'Aufnäher' : 'Sticker';
+      if (c.cutParts > 1) bad(`${what} zerfällt in ${c.cutParts} Teile – Abstand vergrößern, damit eine zusammenhängende Form entsteht`, 'gap');
+      else ok('Konturschnitt: eine zusammenhängende Form');
+      if (c.narrow) bad(`${c.narrow} Engstelle${c.narrow > 1 ? 'n' : ''} unter 2 mm – dort kann der ${what} beim Schneiden oder Abziehen reißen`, 'gap');
+    }
   }
   if (iss) bad(`${iss} Problemstelle${iss > 1 ? 'n' : ''} im Druck-Check`, 'check'); else ok('Druck-Check: alles druckbar');
   const out = cmykOut(f);

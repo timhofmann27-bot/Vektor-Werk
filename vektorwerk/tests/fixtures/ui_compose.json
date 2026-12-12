@@ -48,6 +48,8 @@
    "cutName": "cutkontur",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -118,6 +120,8 @@
    "cutName": null,
    "whiteName": null,
    "hasCut": false,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -188,6 +192,8 @@
    "cutName": "cutkontur",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -257,6 +263,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -326,6 +334,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -395,6 +405,8 @@
    "cutName": "CutContour",
    "whiteName": "RDG_WHITE",
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -465,6 +477,8 @@
    "cutName": "cutkontur",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -533,6 +547,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -593,6 +609,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -653,6 +671,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -707,6 +727,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -756,6 +778,8 @@
    "cutName": "CutContour",
    "whiteName": null,
    "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
    "warns": [],
    "rows": [
     [
@@ -767,6 +791,236 @@
      "Datenformat",
      "Druckvorlage inkl. Umschlag",
      "Ø 67 mm"
+    ]
+   ]
+  }
+ ],
+ "shapes": [
+  {
+   "name": "zwei",
+   "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 40\"><g data-color=\"#112233\" data-pi=\"0\" fill=\"#112233\" id=\"farbe-1\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" inkscape:label=\"Farbe 1 #112233\"><path d=\"M5 20a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z\"/><path d=\"M70 20a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z\"/></g></svg>",
+   "product": {
+    "type": "sticker",
+    "shape": "contour",
+    "gap": 1,
+    "bleed": 3,
+    "bg": "#F8F1E9",
+    "transparent": false,
+    "w": 100,
+    "h": 80,
+    "lock": "w",
+    "radius": 4,
+    "profile": "wmd",
+    "cutName": null,
+    "cutContour": "cutkontur",
+    "whiteName": null,
+    "white": true
+   },
+   "endMm": [
+    100.04070588235295,
+    25.15606462545956
+   ],
+   "dataMm": [
+    106.06616337316176,
+    31.166882352941176
+   ],
+   "motifMm": [
+    98,
+    23.058823529411764
+   ],
+   "cb": [
+    4.744352941176471,
+    10.513053021599264,
+    100.04070588235295,
+    25.15606462545956
+   ],
+   "vb": [
+    1.7316241957720588,
+    7.50564705882353,
+    106.06616337316176,
+    31.166882352941176
+   ],
+   "u": 0.8673469387755102,
+   "cutName": "cutkontur",
+   "whiteName": null,
+   "hasCut": true,
+   "cutParts": 2,
+   "narrow": 0,
+   "warns": [
+    "Sicherheitsabstand unter 1,5 mm – das Motiv könnte angeschnitten werden",
+    "Sticker zerfällt in 2 Teile – Abstand vergrößern, damit eine zusammenhängende Form entsteht"
+   ],
+   "rows": [
+    [
+     "Endformat",
+     "fertige Größe nach dem Schnitt",
+     "100 × 25,2 mm"
+    ],
+    [
+     "Datenformat",
+     "Dateigröße mit 3 mm Beschnitt",
+     "106,1 × 31,2 mm"
+    ],
+    [
+     "Motiv",
+     "1 mm Abstand zur Schnittlinie",
+     "98 × 23,1 mm"
+    ],
+    [
+     "Druckerei",
+     "Schnittlinie „cutkontur“",
+     "WIRmachenDRUCK"
+    ]
+   ]
+  },
+  {
+   "name": "hantel",
+   "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 40\"><g data-color=\"#112233\" data-pi=\"0\" fill=\"#112233\" id=\"farbe-1\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" inkscape:label=\"Farbe 1 #112233\"><path d=\"M5 20a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z\"/><path d=\"M70 20a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z\"/><path d=\"M24 19.4h47v1.2h-47Z\"/></g></svg>",
+   "product": {
+    "type": "sticker",
+    "shape": "contour",
+    "gap": 0,
+    "bleed": 3,
+    "bg": "#F8F1E9",
+    "transparent": false,
+    "w": 100,
+    "h": 80,
+    "lock": "w",
+    "radius": 4,
+    "profile": "wmd",
+    "cutName": null,
+    "cutContour": "cutkontur",
+    "whiteName": null,
+    "white": true
+   },
+   "endMm": [
+    99.99996539792387,
+    23.60963321799307
+   ],
+   "dataMm": [
+    105.9930142868728,
+    29.62146700637975
+   ],
+   "motifMm": [
+    99.94117647058822,
+    23.51557093425605
+   ],
+   "cb": [
+    5.849498269896193,
+    11.728391003460205,
+    99.99996539792387,
+    23.60963321799307
+   ],
+   "vb": [
+    2.8492421064013835,
+    8.72919120350346,
+    105.9930142868728,
+    29.62146700637975
+   ],
+   "u": 0.8505002942907595,
+   "cutName": "cutkontur",
+   "whiteName": null,
+   "hasCut": true,
+   "cutParts": 1,
+   "narrow": 1,
+   "warns": [
+    "Sicherheitsabstand unter 1,5 mm – das Motiv könnte angeschnitten werden",
+    "1 Engstelle unter 2 mm – dort kann der Sticker beim Schneiden oder Abziehen reißen"
+   ],
+   "rows": [
+    [
+     "Endformat",
+     "fertige Größe nach dem Schnitt",
+     "100 × 23,6 mm"
+    ],
+    [
+     "Datenformat",
+     "Dateigröße mit 3 mm Beschnitt",
+     "106 × 29,6 mm"
+    ],
+    [
+     "Motiv",
+     "0 mm Abstand zur Schnittlinie",
+     "99,9 × 23,5 mm"
+    ],
+    [
+     "Druckerei",
+     "Schnittlinie „cutkontur“",
+     "WIRmachenDRUCK"
+    ]
+   ]
+  },
+  {
+   "name": "hantel3",
+   "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 40\"><g data-color=\"#112233\" data-pi=\"0\" fill=\"#112233\" id=\"farbe-1\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" inkscape:label=\"Farbe 1 #112233\"><path d=\"M5 20a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z\"/><path d=\"M70 20a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z\"/><path d=\"M24 19.4h47v1.2h-47Z\"/></g></svg>",
+   "product": {
+    "type": "sticker",
+    "shape": "contour",
+    "gap": 3,
+    "bleed": 3,
+    "bg": "#F8F1E9",
+    "transparent": false,
+    "w": 100,
+    "h": 80,
+    "lock": "w",
+    "radius": 4,
+    "profile": "wmd",
+    "cutName": null,
+    "cutContour": "cutkontur",
+    "whiteName": null,
+    "white": true
+   },
+   "endMm": [
+    99.96368611764707,
+    28.016852318339097
+   ],
+   "dataMm": [
+    105.97329077447826,
+    34.052103114186856
+   ],
+   "motifMm": [
+    94.12776470588236,
+    22.147709342560553
+   ],
+   "cb": [
+    2.6189666297577854,
+    8.155893965397926,
+    99.96368611764707,
+    28.016852318339097
+   ],
+   "vb": [
+    -0.37993378831909597,
+    5.1327316401384095,
+    105.97329077447826,
+    34.052103114186856
+   ],
+   "u": 0.9030279244981164,
+   "cutName": "cutkontur",
+   "whiteName": null,
+   "hasCut": true,
+   "cutParts": 1,
+   "narrow": 0,
+   "warns": [],
+   "rows": [
+    [
+     "Endformat",
+     "fertige Größe nach dem Schnitt",
+     "100 × 28 mm"
+    ],
+    [
+     "Datenformat",
+     "Dateigröße mit 3 mm Beschnitt",
+     "106 × 34,1 mm"
+    ],
+    [
+     "Motiv",
+     "3 mm Abstand zur Schnittlinie",
+     "94,1 × 22,1 mm"
+    ],
+    [
+     "Druckerei",
+     "Schnittlinie „cutkontur“",
+     "WIRmachenDRUCK"
     ]
    ]
   }

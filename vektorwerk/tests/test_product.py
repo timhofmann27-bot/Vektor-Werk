@@ -46,6 +46,21 @@ def test_compose_wie_oberflaeche(case):
     assert [r[0] for r in info["rows"]] == [r[0] for r in case["rows"]]
 
 
+@pytest.mark.parametrize("case", FIX["shapes"], ids=lambda c: c["name"])
+def test_konturschnitt_pruefung_wie_oberflaeche(case):
+    """Zwei getrennte Kreise zerfallen in 2 Teile; die Hantel hat ohne Abstand einen 1,2-mm-Steg (Engstelle)."""
+    p = case["product"]
+    c = P.compose(case["svg"], p)
+    assert (c.cut_loops, c.narrow) == (case["cutParts"], case["narrow"])
+    ui = [w for w in case["warns"] if "Druck-Check" not in w and "CMYK" not in w]
+    assert P.format_info(c, p)["warns"] == ui
+
+
+def test_konturschnitt_erwartung():
+    got = {c["name"]: (c["cutParts"], c["narrow"]) for c in FIX["shapes"]}
+    assert got == {"zwei": (2, 0), "hantel": (1, 1), "hantel3": (1, 0)}
+
+
 def _case(type_, **kw):
     return next(c for c in FIX["cases"] if c["product"]["type"] == type_ and all(c["product"].get(k) == v for k, v in kw.items()))
 

@@ -398,6 +398,16 @@ def path_box(d: str) -> list[float]:
     return [a, b, c - a, e - b]
 
 
+def narrow_spots(R: np.ndarray, pxmm: float, dIn: np.ndarray) -> int:
+    """Wie narrowSpots(): Stellen der Konturform schmaler als 2 mm (Öffnung mit 1 mm Radius), je ab 0,3 mm²."""
+    E = ((R == 1) & (dIn >= pxmm)).astype(np.uint8)
+    thin = ((R == 1) & (edt(E, 1) > pxmm)).astype(np.uint8)
+    if not thin.any():
+        return 0
+    n, _, stats, _ = cv2.connectedComponentsWithStats(thin, connectivity=8)
+    return int((stats[1:, cv2.CC_STAT_AREA] >= 0.3 * pxmm * pxmm).sum())
+
+
 def contour_paths(groups: list[Group], bb: dict, p: dict, u: float) -> dict:
     """Kontur-Form: Schnittlinie im Abstand p.gap um das Motiv (Löcher gefüllt, Engstellen geschlossen)."""
     gap = p["gap"]
@@ -429,7 +439,8 @@ def contour_paths(groups: list[Group], bb: dict, p: dict, u: float) -> dict:
     def path(ls):
         return "".join(smooth_path(to_u(lp)) for lp in ls)
     cut_loops = loops(0)
-    res = {"cut": path(cut_loops), "outer": None, "inner": None, "mid": None, "loops": len(cut_loops)}
+    res = {"cut": path(cut_loops), "outer": None, "inner": None, "mid": None, "loops": len(cut_loops),
+           "narrow": narrow_spots(R, u * k, dIn)}
     if p["type"] == "sticker" and p.get("bleed", 0) > 0:
         res["outer"] = path(loops(p["bleed"] * u * k))
     if p["type"] == "patch" and p.get("border", 0) > 0:
@@ -527,6 +538,7 @@ class Composed:
     clear_white: list[str]
     clear_light: list[str]
     cut_loops: int = 1  # getrennte Schnittlinien (Kontur); mehr als eine heißt: der Sticker zerfällt
+    narrow: int = 0     # Engstellen unter 2 mm (Kontur)
 
 
 def compose(svg: str, p: dict, width_cm: float = 10.0, edits: dict | None = None) -> Composed | None:
@@ -585,7 +597,7 @@ def compose(svg: str, p: dict, width_cm: float = 10.0, edits: dict | None = None
         u = max(bb["w"] / room(W), bb["h"] / room(H))
 
     outer = inner = None
-    loops = 1
+    loops, narrow = 1, 0
     if typ == "button":
         cut = ellipse_path(cx, cy, p["cut"] / 2 * u, p["cut"] / 2 * u)
     elif shape == "contour":
@@ -600,7 +612,7 @@ def compose(svg: str, p: dict, width_cm: float = 10.0, edits: dict | None = None
                 break
             u = motif / (target - extra)
             r = contour_paths(groups, bb, p, u)
-        cut, outer, inner, loops = r["cut"], r["outer"], r["inner"], r["loops"]
+        cut, outer, inner, loops, narrow = r["cut"], r["outer"], r["inner"], r["loops"], r["narrow"]
     elif fixed:
         R = (p["radius"] if p.get("radius") is not None else 4) if shape == "rounded" else 0
 
@@ -676,7 +688,7 @@ def compose(svg: str, p: dict, width_cm: float = 10.0, edits: dict | None = None
     out = head + "\n".join(parts) + ("\n" + cut_g if cn else "") + "\n</svg>"
     cut_svg = head + cut_g + "\n</svg>"
     return Composed(out, cut_svg, u, vb, cb, end_mm, data_mm, [bb["w"] / u, bb["h"] / u], vb[2] / u / 10, warn,
-                    fixed, bool(cn), cn, wn, clear_white, clear_light, loops)
+                    fixed, bool(cn), cn, wn, clear_white, clear_light, loops, narrow)
 
 
 # ---------------------------------------------------------------- Prüfliste
@@ -729,6 +741,15 @@ def format_info(c: Composed, p: dict, check: dict | None = None, colors: list[st
             bad("Aufnäher unter 3 cm werden selten sauber gestickt")
         if c.warn:
             bad(c.warn)
+        if p.get("shape") == "contour":
+            what = "Aufnäher" if p["type"] == "patch" else "Sticker"
+            if c.cut_loops > 1:
+                bad(f"{what} zerfällt in {c.cut_loops} Teile – Abstand vergrößern, damit eine zusammenhängende Form entsteht")
+            else:
+                ok("Konturschnitt: eine zusammenhängende Form")
+            if c.narrow:
+                bad(f"{c.narrow} Engstelle{'n' if c.narrow > 1 else ''} unter 2 mm – dort kann der {what} "
+                    "beim Schneiden oder Abziehen reißen")
     if iss:
         bad(f"{iss} Problemstelle{'n' if iss > 1 else ''} im Druck-Check")
     else:
